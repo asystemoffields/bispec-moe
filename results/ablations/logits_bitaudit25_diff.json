@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "overall": {
+    "count": 3,
+    "top1_agreement_pct": 100.0,
+    "top5_overlap_pct": 86.6667,
+    "mean_kl_divergence": 0.09187,
+    "max_kl_divergence": 0.243529,
+    "mean_cosine_similarity": 0.678192,
+    "min_cosine_similarity": 0.45366
+  },
+  "by_domain": {
+    "wikitext2": {
+      "count": 1,
+      "top1_agreement_pct": 100.0,
+      "top5_overlap_pct": 80.0,
+      "mean_kl_divergence": 0.243529,
+      "max_kl_divergence": 0.243529,
+      "mean_cosine_similarity": 0.45366,
+      "min_cosine_similarity": 0.45366
+    },
+    "gsm8k": {
+      "count": 1,
+      "top1_agreement_pct": 100.0,
+      "top5_overlap_pct": 100.0,
+      "mean_kl_divergence": 0.031992,
+      "max_kl_divergence": 0.031992,
+      "mean_cosine_similarity": 0.656746,
+      "min_cosine_similarity": 0.656746
+    },
+    "code": {
+      "count": 1,
+      "top1_agreement_pct": 100.0,
+      "top5_overlap_pct": 80.0,
+      "mean_kl_divergence": 8.7e-05,
+      "max_kl_divergence": 8.7e-05,
+      "mean_cosine_similarity": 0.924172,
+      "min_cosine_similarity": 0.924172
+    }
+  },
+  "positions": [
+    {
+      "pos_id": "wikitext2_0#0",
+      "domain": "wikitext2",
+      "mode": "sparse_topk",
+      "top1_match": 1.0,
+      "top5_overlap": 0.8,
+      "kl_div": 0.24352910709419073,
+      "cosine_sim": 0.4536596476636438
+    },
+    {
+      "pos_id": "gsm8k_0#0",
+      "domain": "gsm8k",
+      "mode": "sparse_topk",
+      "top1_match": 1.0,
+      "top5_overlap": 1.0,
+      "kl_div": 0.031992175639905245,
+      "cosine_sim": 0.6567457714837484
+    },
+    {
+      "pos_id": "code_0#0",
+      "domain": "code",
+      "mode": "sparse_topk",
+      "top1_match": 1.0,
+      "top5_overlap": 0.8,
+      "kl_div": 8.742554600160258e-05,
+      "cosine_sim": 0.9241719468566839
+    }
+  ]
+}

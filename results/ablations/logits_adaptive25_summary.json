@@ -1,0 +1,90 @@
+{
+  "name": "adaptive25",
+  "exit_code": 0,
+  "server_rc": 0,
+  "capture_rc": 0,
+  "diff_rc": 0,
+  "env": {
+    "BISPEC_CABP": "/home/antigravity/bispec-moe/models/qwen3-next-80b-experts.cabp",
+    "BISPEC_STATS_JSON": "/home/antigravity/bispec-moe/results/ablations/logits_adaptive25_bispec_stats.json",
+    "BISPEC_MODE": "adaptive",
+    "BISPEC_AVG_BITS": "2.5",
+    "BISPEC_CACHE_MIB": "5800"
+  },
+  "overall": {
+    "count": 3,
+    "top1_agreement_pct": 66.6667,
+    "top5_overlap_pct": 80.0,
+    "mean_kl_divergence": 0.110737,
+    "max_kl_divergence": 0.274797,
+    "mean_cosine_similarity": 0.673855,
+    "min_cosine_similarity": 0.445863
+  },
+  "by_domain": {
+    "wikitext2": {
+      "count": 1,
+      "top1_agreement_pct": 100.0,
+      "top5_overlap_pct": 60.0,
+      "mean_kl_divergence": 0.274797,
+      "max_kl_divergence": 0.274797,
+      "mean_cosine_similarity": 0.445863,
+      "min_cosine_similarity": 0.445863
+    },
+    "gsm8k": {
+      "count": 1,
+      "top1_agreement_pct": 0.0,
+      "top5_overlap_pct": 100.0,
+      "mean_kl_divergence": 0.057331,
+      "max_kl_divergence": 0.057331,
+      "mean_cosine_similarity": 0.650218,
+      "min_cosine_similarity": 0.650218
+    },
+    "code": {
+      "count": 1,
+      "top1_agreement_pct": 100.0,
+      "top5_overlap_pct": 80.0,
+      "mean_kl_divergence": 8.4e-05,
+      "max_kl_divergence": 8.4e-05,
+      "mean_cosine_similarity": 0.925486,
+      "min_cosine_similarity": 0.925486
+    }
+  },
+  "capped": {
+    "exit_code": 0,
+    "oom_killed": false,
+    "strictly_under_9gb": true,
+    "elapsed_sec": 36.2953,
+    "cgroup_peak_mib": 8452.82,
+    "cgroup_peak_gb": 8.8634,
+    "peak_rss_mib": 6887.31,
+    "disk_read_gb": 31.382,
+    "disk_avg_mb_s": 864.617,
+    "delta_pgmajfault": 12
+  },
+  "bispec": {
+    "mode": "adaptive",
+    "cache_mib": 5800,
+    "avg_bits": 2.5,
+    "audit_margin": 2.5,
+    "prefetch": false,
+    "missstop": false,
+    "hit_rate_pct": 6.17,
+    "full_hit_rate_pct": 4.45,
+    "hits_base": 457,
+    "hits_full": 1177,
+    "hits_opportunistic": 0,
+    "suffix_upgrades": 768,
+    "full_misses": 24844,
+    "ssd_read_gb": 29.748,
+    "io_wait_ms": 17204.488,
+    "compute_ms": 7751.304,
+    "overlap_ms": 7064.249,
+    "audit_checks": 0,
+    "audit_rollbacks": 0,
+    "bispec2_stage1_calls": 0,
+    "bispec2_stage2_calls": 0,
+    "bispec2_saved_tokens": 0,
+    "missstop_calls": 0,
+    "missstop_early_stops": 0
+  }
+}

@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "timestamp_utc": "2026-12-31T00:06:58Z",
+  "backend": {
+    "server_url": "http://127.0.0.1:18095",
+    "binary": null,
+    "model": null,
+    "api_mode": "auto"
+  },
+  "params": {
+    "task": "humaneval",
+    "n": 12,
+    "max_tokens": 256,
+    "temp": 0.0,
+    "seed": 42
+  },
+  "results": {
+    "humaneval": {
+      "summary": {
+        "task": "humaneval",
+        "n": 12,
+        "passed": 12,
+        "pass_at_1_pct": 100.0,
+        "avg_tps": 3.83,
+        "avg_ttft_ms": 16068.08
+      },
+      "problems": [
+        {
+          "task_id": "HumanEval/0",
+          "entry_point": "has_close_elements",
+          "passed": true,
+          "status": "passed",
+          "prompt_tokens": 171,
+          "gen_tokens": 63,
+          "ttft_ms": 42444.34,
+          "elapsed_ms": 63657.26,
+          "overall_tps": 0.99,
+          "steady_tps": 2.92,
+          "assembled_code": "from typing import List\n\n\n\ndef has_close_elements(numbers: List[float], threshold: float) -> bool:\n    for i in range(len(numbers)):\n        for j in range(i + 1, len(numbers)):\n            if abs(numbers[i] - numbers[j]) < threshold:\n                return True\n    return False\n"
+        },
+        {
+          "task_id": "HumanEval/1",
+          "entry_point": "separate_paren_groups",
+          "passed": true,
+          "status": "passed",
+          "prompt_tokens": 162,
+          "gen_tokens": 136,
+          "ttft_ms": 16702.66,
+          "elapsed_ms": 50835.32,
+          "overall_tps": 2.68,
+          "steady_tps": 3.95,
+          "assembled_code": "from typing import List\n\n\n\ndef separate_paren_groups(paren_string: str) -> List[str]:\n    # Remove all spaces from the input string\n    paren_string = paren_string.replace(' ', '')\n    \n    result = []\n    balance = 0\n    current_group = \"\"\n    \n    for char in paren_string:\n        if char == '(':\n            balance += 1\n            current_group += char\n        elif char == ')':\n            balance -= 1\n            current_group += char\n            # When balance becomes 0, we have a complete group\n            if balance == 0:\n                result.append(current_group)\n                current_group = \"\"\n    \n    return result\n"
+        },
+        {
+          "task_id": "HumanEval/2",
+          "entry_point": "truncate_number",
+          "passed": true,
+          "status": "passed",
+          "prompt_tokens": 132,
+          "gen_tokens": 91,
+          "ttft_ms": 11834.57,
+          "elapsed_ms": 41236.4,
+          "overall_tps": 2.21,
+          "steady_tps": 3.06,
+          "assembled_code": "def truncate_number(number: float) -> float:\n    \"\"\" Given a positive floating point number, it can be decomposed into\n    and integer part (largest integer smaller than given number) and decimals\n    (leftover part always smaller than 1).\n\n    Return the decimal part of the number.\n    >>> truncate_number(3.5)\n    0.5\n    \"\"\"\n    return number - int(number)\n"
+        },
+        {
+          "task_id": "HumanEval/3",
+          "entry_point": "below_zero",
+          "passed": true,
+          "status": "passed",
+          "prompt_tokens": 166,
+          "gen_tokens": 49,
+          "ttft_ms": 19134.13,
+          "elapsed_ms": 34374.09,
+          "overall_tps": 1.43,
+          "steady_tps": 3.15,
+          "assembled_code": "from typing import List\n\n\n\ndef below_zero(operations: List[int]) -> bool:\n    balance = 0\n    for op in operations:\n        balance += op\n        if balance < 0:\n            return True\n    return False\n"
+        },
+        {
+          "task_id": "HumanEval/4",
+          "entry_point": "mean_absolute_deviation",
+          "passed": true,
+          "status": "passed",
+          "prompt_tokens": 164,
+          "gen_tokens": 160,
+          "ttft_ms": 14335.25,
+          "elapsed_ms": 71527.19,
+          "overall_tps": 2.24,
+          "steady_tps": 2.78,
+          "assembled_code": "from typing import List\n\n\ndef mean_absolute_deviation(numbers: List[float]) -> float:\n    \"\"\" For a given list of input numbers, calculate Mean Absolute Deviation\n    around the mean of this dataset.\n    Mean Absolute Deviation is the average absolute difference between each\n    element and a centerpoint (mean in this case):\n    MAD = average | x - x_mean |\n    >>> mean_absolute_deviation([1.0, 2.0, 3.0, 4.0])\n    1.0\n    \"\"\"\n    if not numbers:\n        return 0.0\n    \n    mean = sum(numbers) / len(numbers)\n    mad = sum(abs(x - mean) for x in numbers) / len(numbers)\n    return mad\n"
+        },
+        {
+          "task_id": "HumanEval/5",
+          "entry_point": "intersperse",
+          "passed": true,
+          "status": "passed",
+          "prompt_tokens": 139,
+          "gen_tokens": 71,
+          "ttft_ms": 11330.02,
+          "elapsed_ms": 30986.48,
+          "overall_tps": 2.29,
+          "steady_tps": 3.56,
+          "assembled_code": "from typing import List\n\n\n\ndef intersperse(numbers: List[int], delimeter: int) -> List[int]:\n    if not numbers:\n        return []\n    \n    result = []\n    for i in range(len(numbers)):\n        result.append(numbers[i])\n        if i < len(numbers) - 1:\n            result.append(delimeter)\n    \n    return result\n"
+        },
+        {
+          "task_id": "HumanEval/6",
+          "entry_point": "parse_nested_parens",
+          "passed": true,
+          "status": "passed",
+          "prompt_tokens": 159,
+          "gen_tokens": 106,
+          "ttft_ms": 13008.27,
+          "elapsed_ms": 35461.33,
+          "overall_tps": 2.99,
+          "steady_tps": 4.68,
+          "assembled_code": "from typing import List\n\n\n\ndef parse_nested_parens(paren_string: str) -> List[int]:\n    groups = paren_string.split()\n    result = []\n    \n    for group in groups:\n        max_depth = 0\n        current_depth = 0\n        \n        for char in group:\n            if char == '(':\n                current_depth += 1\n                max_depth = max(max_depth, current_depth)\n            elif char == ')':\n                current_depth -= 1\n        \n        result.append(max_depth)\n    \n    return result\n"
+        },
+        {
+          "task_id": "HumanEval/7",
+          "entry_point": "filter_by_substring",
+          "passed": true,
+          "status": "passed",
+          "prompt_tokens": 140,
+          "gen_tokens": 36,
+          "ttft_ms": 12738.32,
+          "elapsed_ms": 22283.07,
+          "overall_tps": 1.62,
+          "steady_tps": 3.67,
+          "assembled_code": "from typing import List\n\n\n\ndef filter_by_substring(strings: List[str], substring: str) -> List[str]:\n    return [s for s in strings if substring in s]\n"
+        },
+        {
+          "task_id": "HumanEval/8",
+          "entry_point": "sum_product",
+          "passed": true,
+          "status": "passed",
+          "prompt_tokens": 159,
+          "gen_tokens": 64,
+          "ttft_ms": 13289.81,
+          "elapsed_ms": 27579.5,
+          "overall_tps": 2.32,
+          "steady_tps": 4.41,
+          "assembled_code": "from typing import List, Tuple\n\n\n\ndef sum_product(numbers: List[int]) -> Tuple[int, int]:\n    if not numbers:\n        return (0, 1)\n    total_sum = sum(numbers)\n    product = 1\n    for num in numbers:\n        product *= num\n    return (total_sum, product)\n"
+        },
+        {
+          "task_id": "HumanEval/9",
+          "entry_point": "rolling_max",
+          "passed": true,
+          "status": "passed",
+          "prompt_tokens": 147,
+          "gen_tokens": 69,
+          "ttft_ms": 12419.17,
+          "elapsed_ms": 23890.25,
+          "overall_tps": 2.89,
+          "steady_tps": 5.93,
+          "assembled_code": "from typing import List, Tuple\n\n\n\ndef rolling_max(numbers: List[int]) -> List[int]:\n    if not numbers:\n        return []\n    \n    result = []\n    current_max = numbers[0]\n    \n    for num in numbers:\n        if num > current_max:\n            current_max = num\n        result.append(current_max)\n    \n    return result\n"
+        },
+        {
+          "task_id": "HumanEval/10",
+          "entry_point": "make_palindrome",
+          "passed": true,
+          "status": "passed",
+          "prompt_tokens": 189,
+          "gen_tokens": 227,
+          "ttft_ms": 14593.46,
+          "elapsed_ms": 73822.55,
+          "overall_tps": 3.07,
+          "steady_tps": 3.82,
+          "assembled_code": "def is_palindrome(string: str) -> bool:\n    \"\"\" Test if given string is a palindrome \"\"\"\n    return string == string[::-1]\n\n\ndef make_palindrome(string: str) -> str:\n    \"\"\" Find the shortest palindrome that begins with a supplied string.\n    Algorithm idea is simple:\n    - Find the longest postfix of supplied string that is a palindrome.\n    - Append to the end of the string reverse of a string prefix that comes before the palindromic suffix.\n    >>> make_palindrome('')\n    ''\n    >>> make_palindrome('cat')\n    'catac'\n    >>> make_palindrome('cata')\n    'catac'\n    \"\"\"\n    if not string:\n        return string\n    \n    # Find the longest palindrome suffix\n    for i in range(len(string)):\n        if is_palindrome(string[i:]):\n            # Append the reverse of the prefix (everything before the palindrome suffix)\n            return string + string[:i][::-1]\n    \n    # This should never be reached due to the above logic, but for safety\n    return string + string[::-1]\n"
+        },
+        {
+          "task_id": "HumanEval/11",
+          "entry_point": "string_xor",
+          "passed": true,
+          "status": "passed",
+          "prompt_tokens": 129,
+          "gen_tokens": 61,
+          "ttft_ms": 10986.92,
+          "elapsed_ms": 26069.37,
+          "overall_tps": 2.34,
+          "steady_tps": 3.98,
+          "assembled_code": "from typing import List\n\n\n\ndef string_xor(a: str, b: str) -> str:\n    result = []\n    for i in range(len(a)):\n        if a[i] == b[i]:\n            result.append('0')\n        else:\n            result.append('1')\n    return ''.join(result)\n"
+        }
+      ]
+    }
+  }
+}

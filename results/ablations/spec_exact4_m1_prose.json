@@ -1,0 +1,12 @@
+{
+  "prompt_id": "prose",
+  "exit_code": 0,
+  "encoded_tokens": 74,
+  "encoded_tps": 3.501,
+  "decoded_tokens": 128,
+  "decoded_tps": 4.121,
+  "draft_n_accepted": 0,
+  "n_drafted": 0,
+  "accept_pct": null,
+  "generated_text": " Include how modern systems like RocksDB, Apache Arrow, and NVIDIA\u2019s TensorRT leverage these layers to optimize performance, and conclude with a forward-looking analysis of emerging technologies like CXL, HBM, and persistent memory.\n\n# **The Memory Hierarchy and Its Impact on Database Storage Engines and Machine Learning Inference Systems**\n\n## **Introduction**\n\nThe performance of modern computing systems\u2014whether serving transactional databases or executing billion-parameter machine learning (ML) models\u2014is fundamentally constrained not by computational power alone, but by the latency and bandwidth of data movement between the processor and storage. The memory hierarchy, a layered architecture spanning CPU registers, caches (L"
+}

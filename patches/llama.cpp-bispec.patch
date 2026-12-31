@@ -1,0 +1,2032 @@
+diff --git a/common/common.h b/common/common.h
+index 274c3a8..c4dae2b 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -428,7 +428,8 @@ struct common_params_speculative {
+ 
+     uint32_t need_n_rs_seq() const {
+         bool needs_rs_seq = std::any_of(types.begin(), types.end(), [&](auto t) {
+-            return t == COMMON_SPECULATIVE_TYPE_DRAFT_MTP     ||
++            return t == COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE  ||
++                   t == COMMON_SPECULATIVE_TYPE_DRAFT_MTP     ||
+                    t == COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3  ||
+                    t == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH  ||
+                    t == COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK  ||
+@@ -436,7 +437,7 @@ struct common_params_speculative {
+                    t == COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR;
+         });
+ 
+-        return needs_rs_seq ? draft.n_max : 0u;
++        return needs_rs_seq && draft.n_max > 0 ? static_cast<uint32_t>(draft.n_max) : 0u;
+     }
+ };
+ 
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 1a39ec1..2a8d36a 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -202,7 +202,12 @@ struct common_speculative_impl {
+     int64_t t_draft_us  = 0; // total time spent in generating drafts in this implementation in microseconds.
+     int64_t t_accept_us = 0; // total time spent in accumulation of this implementation in microseconds.
+ 
+-    common_speculative_impl(common_speculative_type type, uint32_t n_seq, int32_t n_max) : type(type), n_seq(n_seq), n_max(n_max) {}
++    const llama_model * bispec_tgt_model = nullptr;
++    float               bispec_ewma_alpha = 0.5f;
++    std::vector<int32_t> bispec_last_draft_len;
++    std::vector<std::vector<float>> bispec_last_confs;
++
++    common_speculative_impl(common_speculative_type type, uint32_t n_seq, int32_t n_max) : type(type), n_seq(n_seq), n_max(n_max), bispec_last_draft_len(n_seq, 0), bispec_last_confs(n_seq) {}
+ 
+     virtual ~common_speculative_impl() = default;
+ 
+@@ -501,11 +506,37 @@ struct common_speculative_impl_draft_simple : public common_speculative_impl {
+ 
+                 if ((params.n_max <= (int) result.size()) ||
+                     (dp.n_max > 0 && dp.n_max <= (int) result.size())) {
++                    if (bispec_tgt_model && llama_bispec_missstop_enabled(bispec_tgt_model)) {
++                        llama_bispec_record_missstop(
++                            const_cast<llama_model *>(bispec_tgt_model),
++                            static_cast<int32_t>(result.size()),
++                            false,
++                            bispec_ewma_alpha);
++                    }
+                     drafting[seq_id] = false;
+                     n_drafting--;
+                     continue;
+                 }
+ 
++                if (bispec_tgt_model && llama_bispec_missstop_enabled(bispec_tgt_model)) {
++                    const int32_t eff_max = dp.n_max > 0 ? std::min(params.n_max, dp.n_max) : params.n_max;
++                    if (llama_bispec_should_stop_draft(
++                            bispec_tgt_model,
++                            static_cast<int32_t>(result.size()) - 1,
++                            cur_p->data[0].p,
++                            bispec_ewma_alpha,
++                            eff_max)) {
++                        llama_bispec_record_missstop(
++                            const_cast<llama_model *>(bispec_tgt_model),
++                            static_cast<int32_t>(result.size()),
++                            true,
++                            bispec_ewma_alpha);
++                        drafting[seq_id] = false;
++                        n_drafting--;
++                        continue;
++                    }
++                }
++
+                 batch.add(id, dp.pos0 + i + 1, seq_id, true);
+             }
+ 
+@@ -2371,7 +2402,11 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+         // keep track of which sequences are still drafting
+         int n_drafting = 0;
+-        std::vector<bool> drafting(n_seq);
++        std::vector<bool>    drafting(n_seq);
++        std::vector<bool>    was_drafting(n_seq, false);
++        std::vector<bool>    stopped_early(n_seq, false);
++        std::vector<float>   p_surv(n_seq, 1.0f);
++        std::vector<int32_t> eff_max_seq(n_seq, params.n_max);
+ 
+         for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+             auto & dp = dparams[seq_id];
+@@ -2382,6 +2417,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+             n_drafting++;
+             drafting[seq_id] = true;
++            was_drafting[seq_id] = true;
++            bispec_last_confs[seq_id].clear();
++            eff_max_seq[seq_id] = dp.n_max > 0 ? std::min(params.n_max, dp.n_max) : params.n_max;
+             // greedy drafting leaves no candidates behind, so the verifier falls back to sample-and-match
+             if (!params.probabilistic) {
+                 dp.result_q = nullptr;
+@@ -2442,6 +2480,29 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                     continue;
+                 }
+ 
++                // Compute exact full-vocabulary top-1 softmax probability before sampling
++                // (draft-mtp's top_k=10 sampler normalizes only over the top 10 logits).
++                float conf_full_top1 = -1.0f;
++                const float * dft_logits = llama_get_logits_ith(ctx_dft, i_last[seq_id]);
++                if (dft_logits != nullptr) {
++                    const int32_t n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(llama_get_model(ctx_dft)));
++                    if (n_vocab > 0) {
++                        float max_l = dft_logits[0];
++                        for (int32_t v = 1; v < n_vocab; ++v) {
++                            if (dft_logits[v] > max_l) {
++                                max_l = dft_logits[v];
++                            }
++                        }
++                        double sum_exp = 0.0;
++                        for (int32_t v = 0; v < n_vocab; ++v) {
++                            sum_exp += std::exp(static_cast<double>(dft_logits[v] - max_l));
++                        }
++                        if (sum_exp > 0.0) {
++                            conf_full_top1 = static_cast<float>(1.0 / sum_exp);
++                        }
++                    }
++                }
++
+                 auto * smpl = smpls[seq_id].get();
+ 
+                 const llama_token id_sampled = common_sampler_sample(smpl, ctx_dft, i_last[seq_id], true);
+@@ -2457,6 +2518,8 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+                 // add drafted token for each sequence
+                 const llama_token id = dparams.at(seq_id).result_q ? id_sampled : cur_p->data[0].id;
++                const float conf_j = (conf_full_top1 >= 0.0f) ? conf_full_top1 : cur_p->data[0].p;
++                const float next_surv = p_surv[seq_id] * conf_j;
+ 
+                 // only collect very high-confidence draft tokens
+                 if (cur_p->data[0].p < params.p_min) {
+@@ -2466,6 +2529,36 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                     continue;
+                 }
+ 
++                // BiSPEC MissStop: stop BEFORE pushing low-confidence / low-survival draft tokens
++                const bool ms_enabled = (bispec_tgt_model && llama_bispec_missstop_enabled(bispec_tgt_model));
++                const bool ms_stop = ms_enabled && llama_bispec_should_stop_draft_mtp(
++                        bispec_tgt_model,
++                        i,
++                        conf_j,
++                        next_surv,
++                        bispec_ewma_alpha,
++                        eff_max_seq[seq_id]);
++
++                static const bool dbg_conf = (std::getenv("BISPEC_DEBUG_CONF") != nullptr);
++                if (dbg_conf) {
++                    static int n_dbg = 0;
++                    if (n_dbg < 40) {
++                        SPC_INF("bispec-mtp-conf: step=%d conf_top1=%.4f top10_p=%.4f p_surv=%.4f stop=%d\n",
++                                i, conf_j, cur_p->data[0].p, next_surv, ms_stop ? 1 : 0);
++                        n_dbg++;
++                    }
++                }
++
++                if (ms_stop) {
++                    stopped_early[seq_id] = true;
++                    drafting[seq_id] = false;
++                    n_drafting--;
++                    continue;
++                }
++
++                p_surv[seq_id] = next_surv;
++                bispec_last_confs[seq_id].push_back(conf_j);
++
+                 common_sampler_accept(smpl, id, true);
+ 
+                 auto & dp = dparams.at(seq_id);
+@@ -2477,7 +2570,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                     dp.result_q->emplace_back(cur_p->data, cur_p->data + cur_p->size);
+                 }
+ 
+-                if (params.n_max <= (int) result.size()) {
++                if (eff_max_seq[seq_id] <= (int) result.size()) {
+                     drafting[seq_id] = false;
+                     n_drafting--;
+                     continue;
+@@ -2520,12 +2613,21 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+         for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+             auto & dp = dparams[seq_id];
+-            if (!dp.drafting) {
++            if (!was_drafting[seq_id]) {
+                 continue;
+             }
+ 
+             if (dp.result->size() < (size_t) params.n_min) {
+                 dp.result->clear();
++                bispec_last_confs[seq_id].clear();
++            }
++
++            if (bispec_tgt_model && llama_bispec_missstop_enabled(bispec_tgt_model)) {
++                llama_bispec_record_missstop(
++                    const_cast<llama_model *>(bispec_tgt_model),
++                    static_cast<int32_t>(dp.result->size()),
++                    stopped_early[seq_id],
++                    bispec_ewma_alpha);
+             }
+         }
+     }
+@@ -3775,6 +3877,9 @@ void common_speculative_draft(common_speculative * spec) {
+ 
+                     impl->n_gen_drafts++;
+                     impl->n_gen_tokens += result.size();
++                    if (seq_id >= 0 && (size_t) seq_id < impl->bispec_last_draft_len.size()) {
++                        impl->bispec_last_draft_len[seq_id] = static_cast<int32_t>(result.size());
++                    }
+                 }
+             }
+ 
+@@ -3798,6 +3903,27 @@ void common_speculative_draft(common_speculative * spec) {
+     }
+ }
+ 
++void common_speculative_set_bispec_target(common_speculative * spec, const llama_model * model_tgt) {
++    if (spec == nullptr) {
++        return;
++    }
++    for (auto & impl : spec->impls) {
++        impl->bispec_tgt_model = model_tgt;
++    }
++}
++
++const std::vector<float> & common_speculative_get_last_confs(const common_speculative * spec, llama_seq_id seq_id) {
++    static const std::vector<float> empty;
++    if (spec == nullptr || seq_id < 0 || (size_t) seq_id >= spec->impl_last.size()) {
++        return empty;
++    }
++    const auto * impl = spec->impl_last[seq_id];
++    if (impl == nullptr || (size_t) seq_id >= impl->bispec_last_confs.size()) {
++        return empty;
++    }
++    return impl->bispec_last_confs[seq_id];
++}
++
+ void common_speculative_accept(common_speculative * spec, llama_seq_id seq_id, uint16_t n_accepted) {
+     common_speculative_impl * impl = spec->impl_last[seq_id];
+ 
+@@ -3822,6 +3948,11 @@ void common_speculative_accept(common_speculative * spec, llama_seq_id seq_id, u
+             impl->n_acc_tokens += n_accepted;
+         }
+ 
++        if (seq_id >= 0 && (size_t) seq_id < impl->bispec_last_draft_len.size() && impl->bispec_last_draft_len[seq_id] > 0) {
++            const float inst_alpha = static_cast<float>(n_accepted) / static_cast<float>(impl->bispec_last_draft_len[seq_id]);
++            impl->bispec_ewma_alpha = 0.8f * impl->bispec_ewma_alpha + 0.2f * inst_alpha;
++        }
++
+         impl->accept(seq_id, n_accepted, false);
+         impl->n_call_accept++;
+     }
+diff --git a/common/speculative.h b/common/speculative.h
+index 949114f..2420baf 100644
+--- a/common/speculative.h
++++ b/common/speculative.h
+@@ -102,6 +102,12 @@ void common_speculative_set_state(common_speculative * spec, llama_seq_id seq_id
+ // print statistics about the speculative decoding
+ void common_speculative_print_stats(const common_speculative * spec);
+ 
++// attach target llama_model so MissStop can query real-time BiSPEC cache miss rate
++void common_speculative_set_bispec_target(common_speculative * spec, const llama_model * model_tgt);
++
++// return per-token top-1 softmax confidences from the last draft() call for seq_id (empty if unavailable)
++const std::vector<float> & common_speculative_get_last_confs(const common_speculative * spec, llama_seq_id seq_id);
++
+ struct common_speculative_deleter {
+     void operator()(common_speculative * s) { common_speculative_free(s); }
+ };
+diff --git a/examples/speculative/speculative.cpp b/examples/speculative/speculative.cpp
+index f3c6bec..3aa7d60 100644
+--- a/examples/speculative/speculative.cpp
++++ b/examples/speculative/speculative.cpp
+@@ -31,6 +31,71 @@ struct seq_draft {
+     struct common_sampler * smpl = nullptr;
+ };
+ 
++static float bispec_logit_margin(struct llama_context * ctx, int32_t idx) {
++    const float * logits = llama_get_logits_ith(ctx, idx);
++    if (!logits) return 1e9f;
++    const int32_t n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(llama_get_model(ctx)));
++    float top1 = -1e30f, top2 = -1e30f;
++    for (int32_t v = 0; v < n_vocab; ++v) {
++        const float x = logits[v];
++        if (x > top1) {
++            top2 = top1;
++            top1 = x;
++        } else if (x > top2) {
++            top2 = x;
++        }
++    }
++    return top1 - top2;
++}
++
++static llama_token bispec_logit_argmax(struct llama_context * ctx, int32_t idx) {
++    const float * logits = llama_get_logits_ith(ctx, idx);
++    if (!logits) return 0;
++    const int32_t n_vocab = llama_vocab_n_tokens(llama_model_get_vocab(llama_get_model(ctx)));
++    llama_token best = 0;
++    float best_v = logits[0];
++    for (int32_t v = 1; v < n_vocab; ++v) {
++        if (logits[v] > best_v) {
++            best_v = logits[v];
++            best = v;
++        }
++    }
++    return best;
++}
++
++static bool bispec_save_seq_ckpt(struct llama_context * ctx, llama_seq_id seq_id, std::vector<uint8_t> & buf) {
++    const size_t sz = llama_state_seq_get_size_ext(ctx, seq_id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
++    if (sz == 0) return false;
++    buf.resize(sz);
++    const size_t got = llama_state_seq_get_data_ext(ctx, buf.data(), buf.size(), seq_id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
++    return got > 0;
++}
++
++static bool bispec_restore_and_replay(
++        struct llama_context * ctx,
++        llama_memory_t mem,
++        llama_seq_id seq_id,
++        const std::vector<uint8_t> & ckpt,
++        const std::vector<llama_token> & replay_toks,
++        llama_pos pos0,
++        int32_t n_replay,
++        bool exact_replay) {
++    if (ckpt.empty()) return false;
++    if (llama_state_seq_set_data_ext(ctx, ckpt.data(), ckpt.size(), seq_id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) == 0) {
++        return false;
++    }
++    llama_memory_seq_rm(mem, seq_id, pos0, -1);
++    if (n_replay <= 0) return true;
++    common_batch rb(ctx);
++    for (int32_t j = 0; j < n_replay; ++j) {
++        rb.add(replay_toks[j], pos0 + j, seq_id, j == n_replay - 1);
++    }
++    if (exact_replay) {
++        llama_bispec_force_exact_next(const_cast<llama_model *>(llama_get_model(ctx)), true);
++    }
++    return llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, rb.get()) == 0;
++}
++
+ int main(int argc, char ** argv) {
+     std::setlocale(LC_NUMERIC, "C");
+ 
+@@ -247,6 +312,19 @@ int main(int argc, char ** argv) {
+     drafts[0].i_batch_tgt.resize(1);
+     drafts[0].i_batch_tgt[0] = 0;
+ 
++    // BiSPEC + MissStop + BitAudit state (all no-ops when BISPEC_CABP is unset)
++    const bool bispec_on   = llama_bispec_is_enabled(model_tgt);
++    const int  bispec_mode = llama_bispec_get_mode(model_tgt);
++    float      bispec_ewma_alpha = 0.5f;
++    bool       bispec_stopped_early = false;
++    int32_t    bispec_cur_draft_len = 0;
++    llama_pos  bispec_verify_pos0   = n_past_tgt - 1;
++    std::vector<float>       bispec_draft_confs;
++    std::vector<llama_token> bispec_verify_toks;
++    std::vector<uint8_t>     bispec_tgt_ckpt;
++    bool                     bispec_has_stage2_tok0 = false;
++    llama_token              bispec_stage2_tok0     = 0;
++
+     while (true) {
+         std::set<int> active_seqs = {};
+ 
+@@ -407,12 +485,56 @@ int main(int argc, char ** argv) {
+                     }
+                 } else {
+                     // verify drafts by matching tokens sampled from the target
++                    bool bispec_audit_forced_break = false;
++                    if (bispec_has_stage2_tok0 && i_dft == 0) {
++                        token_id = bispec_stage2_tok0;
++                        bispec_has_stage2_tok0 = false;
++                        common_sampler_accept(smpl, token_id, true);
++                    } else {
++                        const int32_t tgt_idx = drafts[s_keep].i_batch_tgt[i_dft];
++                        common_sampler * smpl_bak = (bispec_on && bispec_mode == 3 && n_seq_dft == 1) ? common_sampler_clone(smpl) : nullptr;
++
++                        LOG_DBG("sampling target: s_keep = %3d, i_dft = %3d, i_batch_tgt = %3d\n", s_keep, i_dft, tgt_idx);
++                        token_id = common_sampler_sample(smpl, ctx_tgt, tgt_idx);
++
++                        if (bispec_on && bispec_mode == 3 && n_seq_dft == 1) {
++                            const uint8_t min_d = llama_bispec_get_token_min_depth(model_tgt, tgt_idx);
++                            const float   marg  = bispec_logit_margin(ctx_tgt, tgt_idx);
++                            if (min_d < 4u && marg < llama_bispec_get_audit_margin(model_tgt)) {
++                                // Roll back to position of this token and re-decode at exact b=4 (incremental suffix I/O only).
++                                const llama_pos tok_pos = bispec_verify_pos0 + i_dft;
++                                bool rb_ok = false;
++                                int32_t audit_logit_idx = 0;
++                                if (llama_memory_seq_rm(mem_tgt, 0, tok_pos, -1) && i_dft < (int) bispec_verify_toks.size()) {
++                                    common_batch ab(ctx_tgt);
++                                    ab.add(bispec_verify_toks[i_dft], tok_pos, 0, true);
++                                    llama_bispec_force_exact_next(model_tgt, true);
++                                    rb_ok = (llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, ab.get()) == 0);
++                                    audit_logit_idx = 0;
++                                } else if (!bispec_tgt_ckpt.empty() && i_dft < (int) bispec_verify_toks.size()) {
++                                    rb_ok = bispec_restore_and_replay(ctx_tgt, mem_tgt, 0, bispec_tgt_ckpt, bispec_verify_toks, bispec_verify_pos0, i_dft + 1, true);
++                                    audit_logit_idx = -1; // last token in replay batch has output=true
++                                }
++                                if (rb_ok) {
++                                    if (smpl_bak) {
++                                        common_sampler_free(smpl);
++                                        smpl = smpl_bak;
++                                        smpl_bak = nullptr;
++                                    }
++                                    token_id = common_sampler_sample(smpl, ctx_tgt, audit_logit_idx);
++                                    bispec_audit_forced_break = true;
++                                    llama_bispec_record_audit(model_tgt, true);
++                                } else {
++                                    llama_bispec_record_audit(model_tgt, false);
++                                }
++                            } else {
++                                llama_bispec_record_audit(model_tgt, false);
++                            }
++                        }
++                        if (smpl_bak) common_sampler_free(smpl_bak);
+ 
+-                    // sample from the target model
+-                    LOG_DBG("sampling target: s_keep = %3d, i_dft = %3d, i_batch_tgt = %3d\n", s_keep, i_dft, drafts[s_keep].i_batch_tgt[i_dft]);
+-                    token_id = common_sampler_sample(smpl, ctx_tgt, drafts[s_keep].i_batch_tgt[i_dft]);
+-
+-                    common_sampler_accept(smpl, token_id, true);
++                        common_sampler_accept(smpl, token_id, true);
++                    }
+ 
+                     token_str = common_token_to_piece(ctx_tgt, token_id);
+ 
+@@ -421,7 +543,7 @@ int main(int argc, char ** argv) {
+                             continue;
+                         }
+ 
+-                        if (i_dft < (int) drafts[s].tokens.size() && token_id == drafts[s].tokens[i_dft]) {
++                        if (!bispec_audit_forced_break && i_dft < (int) drafts[s].tokens.size() && token_id == drafts[s].tokens[i_dft]) {
+                             LOG_DBG("the sampled target token matches the %dth drafted token of sequence %d (%d, '%s') - accepted\n", i_dft, s, token_id, token_str.c_str());
+ 
+                             s_keep = s;
+@@ -430,6 +552,19 @@ int main(int argc, char ** argv) {
+                             drafts[s].active = false;
+                         }
+                     }
++                    if (bispec_audit_forced_break && i_dft < (int) drafts[0].tokens.size() && token_id == drafts[0].tokens[i_dft]) {
++                        // Accepted after exact audit re-decode; KV holds 0..bispec_verify_pos0+i_dft,
++                        // and n_past_tgt is already bispec_verify_pos0+i_dft+1 for re-drafting token_id there.
++                        s_keep = 0;
++                        accept = true;
++                        ++n_accept;
++                        ++n_past_dft;
++                        ++i_dft;
++                        if (llama_vocab_is_eog(vocab_tgt, token_id)) has_eos = true;
++                        ++n_predict;
++                        LOG("%s", token_str.c_str());
++                        break;
++                    }
+                 }
+ 
+                 if (llama_vocab_is_eog(vocab_tgt, token_id)) {
+@@ -514,8 +649,21 @@ int main(int argc, char ** argv) {
+         drafts[0].drafting    = true;
+         drafts[0].i_batch_dft = 0;
+ 
++        if (bispec_on && bispec_cur_draft_len > 0) {
++            const float inst_a = static_cast<float>(i_dft) / static_cast<float>(bispec_cur_draft_len);
++            bispec_ewma_alpha = 0.8f * bispec_ewma_alpha + 0.2f * inst_a;
++            if (llama_bispec_missstop_enabled(model_tgt) && !bispec_stopped_early) {
++                llama_bispec_record_missstop(model_tgt, bispec_cur_draft_len, false, bispec_ewma_alpha);
++            }
++        }
++        bispec_draft_confs.clear();
++        bispec_verify_toks.clear();
++        bispec_stopped_early   = false;
++        bispec_has_stage2_tok0 = false;
++
+         batch_tgt.clear();
+         batch_tgt.add(drafts[0].tokens[0], n_past_tgt, 0, true);
++        bispec_verify_toks.push_back(drafts[0].tokens[0]);
+ 
+         // sample n_draft tokens from the draft model using tree-based sampling
+         for (int i = 0; i < n_draft; ++i) {
+@@ -593,6 +741,10 @@ int main(int argc, char ** argv) {
+                     drafts[s].i_batch_tgt.push_back(batch_tgt.size());
+ 
+                     batch_tgt.add(id, n_past_tgt + i + 1, s, true);
++                    if (n_seq_dft == 1) {
++                        bispec_draft_confs.push_back(cur_p->data[0].p);
++                        bispec_verify_toks.push_back(id);
++                    }
+ 
+                     // add the token to the batch for batched decoding with the draft model
+                     drafts[s].i_batch_dft = batch_dft.size();
+@@ -601,6 +753,11 @@ int main(int argc, char ** argv) {
+ 
+                     if (batch_tgt.size() > n_draft) {
+                         drafts[s].drafting = false;
++                    } else if (n_seq_dft == 1 && llama_bispec_missstop_enabled(model_tgt) &&
++                               llama_bispec_should_stop_draft(model_tgt, i, cur_p->data[0].p, bispec_ewma_alpha, n_draft)) {
++                        llama_bispec_record_missstop(model_tgt, i + 1, true, bispec_ewma_alpha);
++                        bispec_stopped_early = true;
++                        drafts[s].drafting = false;
+                     }
+                 }
+             }
+@@ -615,7 +772,7 @@ int main(int argc, char ** argv) {
+             ++n_past_cur;
+             ++n_drafted;
+ 
+-            if (batch_tgt.size() > n_draft) {
++            if (batch_tgt.size() > n_draft || bispec_stopped_early) {
+                 break;
+             }
+         }
+@@ -627,8 +784,89 @@ int main(int argc, char ** argv) {
+                 llama_memory_seq_cp(mem_tgt, 0, s, -1, -1);
+             }
+ 
+-            // LOG_DBG("target batch: %s\n", LOG_BATCH_TOSTR_PRETTY(ctx_tgt, batch_tgt).c_str());
+-            llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch_tgt.get());
++            bispec_verify_pos0   = n_past_tgt;
++            bispec_cur_draft_len = static_cast<int32_t>(bispec_draft_confs.size());
++
++            if (bispec_on && n_seq_dft == 1) {
++                const int32_t M_tgt = batch_tgt.size();
++                if ((bispec_mode == 3 || bispec_mode == 4) && llama_n_rs_seq(ctx_tgt) == 0) {
++                    bispec_save_seq_ckpt(ctx_tgt, 0, bispec_tgt_ckpt);
++                }
++
++                // Cumulative survival probabilities p_j = prod_{k<j} conf_k for adaptive/bitaudit.
++                std::vector<float> surv(static_cast<size_t>(M_tgt), 1.0f);
++                for (int32_t j = 1; j < M_tgt; ++j) {
++                    const float c = (static_cast<size_t>(j - 1) < bispec_draft_confs.size()) ? bispec_draft_confs[j - 1] : 0.7f;
++                    surv[j] = surv[j - 1] * c;
++                }
++                llama_bispec_set_survival(model_tgt, surv.data(), M_tgt);
++
++                if (bispec_mode == 4 /* bispec2 */ && M_tgt >= 3 && params.sampling.temp <= 0.0f) {
++                    // Stage 1: t_0 at exact b=4, t_1..t_{M-1} at b=2.
++                    std::vector<uint8_t> d2(static_cast<size_t>(M_tgt), 2u);
++                    d2[0] = 4u;
++                    llama_bispec_set_token_depths(model_tgt, d2.data(), M_tgt);
++                    llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch_tgt.get());
++
++                    const llama_token tok0 = bispec_logit_argmax(ctx_tgt, 0);
++                    if (drafts[0].tokens.size() < 2 || tok0 != drafts[0].tokens[1]) {
++                        // Stage 1 rejected draft[0] at exact b=4 t_0: zero Stage-2 suffix I/O!
++                        llama_bispec_record_bispec2(model_tgt, false, M_tgt - 1);
++                    } else {
++                        // Determine Stage-1 accepted prefix length k_s1 (>= 1).
++                        int32_t k_s1 = 1;
++                        while (k_s1 < M_tgt - 1 && static_cast<size_t>(k_s1 + 1) < drafts[0].tokens.size()) {
++                            if (bispec_logit_argmax(ctx_tgt, k_s1) == drafts[0].tokens[k_s1 + 1]) {
++                                ++k_s1;
++                            } else {
++                                break;
++                            }
++                        }
++                        const int32_t n_reverify = std::min(k_s1, M_tgt - 1);
++                        const int32_t saved_tail = (M_tgt - 1) - n_reverify;
++                        // Roll back t_1..t_{M-1} and re-verify t_1..t_{n_reverify} at exact b=4 (suffix-only SSD reads).
++                        bool rb_ok = false;
++                        bool used_seq_rm_s2 = false;
++                        if (llama_memory_seq_rm(mem_tgt, 0, n_past_tgt + 1, -1)) {
++                            common_batch s2(ctx_tgt);
++                            for (int32_t j = 1; j <= n_reverify; ++j) {
++                                s2.add(bispec_verify_toks[j], n_past_tgt + j, 0, true);
++                            }
++                            llama_bispec_force_exact_next(model_tgt, true);
++                            rb_ok = (llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, s2.get()) == 0);
++                            used_seq_rm_s2 = rb_ok;
++                        } else if (!bispec_tgt_ckpt.empty()) {
++                            rb_ok = bispec_restore_and_replay(ctx_tgt, mem_tgt, 0, bispec_tgt_ckpt, bispec_verify_toks, n_past_tgt, 1 + n_reverify, true);
++                            if (rb_ok) {
++                                drafts[0].tokens.resize(static_cast<size_t>(1 + n_reverify));
++                                drafts[0].i_batch_tgt.resize(static_cast<size_t>(1 + n_reverify));
++                                for (int32_t j = 0; j <= n_reverify; ++j) {
++                                    drafts[0].i_batch_tgt[j] = j;
++                                }
++                            }
++                        }
++                        if (rb_ok && llama_memory_seq_pos_max(mem_tgt, 0) == n_past_tgt + n_reverify) {
++                            if (used_seq_rm_s2) {
++                                bispec_has_stage2_tok0 = true;
++                                bispec_stage2_tok0     = tok0;
++                                drafts[0].tokens.resize(static_cast<size_t>(1 + n_reverify));
++                                drafts[0].i_batch_tgt.resize(static_cast<size_t>(1 + n_reverify));
++                                for (int32_t j = 1; j <= n_reverify; ++j) {
++                                    drafts[0].i_batch_tgt[j] = j - 1;
++                                }
++                            }
++                            llama_bispec_record_bispec2(model_tgt, true, saved_tail);
++                        } else {
++                            llama_bispec_record_bispec2(model_tgt, false, 0);
++                        }
++                    }
++                } else {
++                    llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch_tgt.get());
++                }
++            } else {
++                // LOG_DBG("target batch: %s\n", LOG_BATCH_TOSTR_PRETTY(ctx_tgt, batch_tgt).c_str());
++                llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch_tgt.get());
++            }
+             ++n_past_tgt;
+         }
+ 
+diff --git a/include/llama.h b/include/llama.h
+index 8b2afec..69faa10 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1786,6 +1786,23 @@ extern "C" {
+             ggml_opt_epoch_callback   callback_train,
+             ggml_opt_epoch_callback   callback_eval);
+ 
++    // BiSPEC + MissStop + BitAudit runtime control API (no-ops when BISPEC_CABP is unset)
++    LLAMA_API bool    llama_bispec_is_enabled        (const struct llama_model * model);
++    LLAMA_API int32_t llama_bispec_get_mode          (const struct llama_model * model);
++    LLAMA_API bool    llama_bispec_missstop_enabled  (const struct llama_model * model);
++    LLAMA_API float   llama_bispec_get_audit_margin  (const struct llama_model * model);
++    LLAMA_API float   llama_bispec_get_miss_rate     (const struct llama_model * model);
++    LLAMA_API void    llama_bispec_set_survival      (struct llama_model * model, const float * probs, int32_t n_tokens);
++    LLAMA_API void    llama_bispec_set_token_depths  (struct llama_model * model, const uint8_t * depths, int32_t n_tokens);
++    LLAMA_API void    llama_bispec_force_exact_next  (struct llama_model * model, bool force);
++    LLAMA_API uint8_t llama_bispec_get_token_min_depth(const struct llama_model * model, int32_t token_idx);
++    LLAMA_API void    llama_bispec_record_audit      (struct llama_model * model, bool rolled_back);
++    LLAMA_API void    llama_bispec_record_bispec2    (struct llama_model * model, bool ran_stage2, int32_t saved_tokens);
++    LLAMA_API void    llama_bispec_record_missstop   (struct llama_model * model, int32_t n_drafted, bool stopped_early, float accept_rate);
++    LLAMA_API bool    llama_bispec_should_stop_draft (const struct llama_model * model, int32_t pos_idx, float conf_j, float ewma_alpha, int32_t max_draft);
++    LLAMA_API bool    llama_bispec_should_stop_draft_mtp(const struct llama_model * model, int32_t pos_idx, float conf_j, float p_surv, float ewma_alpha, int32_t max_draft);
++    LLAMA_API void    llama_bispec_dump_stats        (const struct llama_model * model);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 1638cd8..d65c424 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -13,6 +13,7 @@ set(LLAMA_CORE_SOURCES
+     llama-adapter.cpp
+     llama-arch.cpp
+     llama-batch.cpp
++    llama-bispec.cpp
+     llama-chat.cpp
+     llama-context.cpp
+     llama-cparams.cpp
+@@ -66,12 +67,18 @@ set_source_files_properties(${LLAMA_CORE_SOURCES} ../include/llama.h unicode.h
+ 
+ configure_file(llama-version.h.in ${CMAKE_CURRENT_BINARY_DIR}/llama-version.h @ONLY)
+ 
+-target_include_directories(llama PRIVATE . ${CMAKE_CURRENT_BINARY_DIR})
++set(BISPEC_DIR "${CMAKE_SOURCE_DIR}/../src/bispec" CACHE PATH "Path to BiSPEC-MoE core engine directory")
++
++target_include_directories(llama PRIVATE . ${CMAKE_CURRENT_BINARY_DIR} ${BISPEC_DIR})
+ target_include_directories(llama PUBLIC ../include)
+ target_compile_features   (llama PRIVATE cxx_std_17) # don't bump
+ 
+ find_package(Threads REQUIRED)
+-target_link_libraries(llama PUBLIC ggml PRIVATE Threads::Threads)
++find_package(OpenMP)
++target_link_libraries(llama PUBLIC ggml PRIVATE Threads::Threads ${BISPEC_DIR}/libbispec.a uring)
++if (OpenMP_CXX_FOUND)
++    target_link_libraries(llama PRIVATE OpenMP::OpenMP_CXX)
++endif()
+ 
+ if (BUILD_SHARED_LIBS)
+     set_target_properties(llama PROPERTIES POSITION_INDEPENDENT_CODE ON)
+diff --git a/src/llama-arch.cpp b/src/llama-arch.cpp
+index 2aa4894..1e177c3 100644
+--- a/src/llama-arch.cpp
++++ b/src/llama-arch.cpp
+@@ -1617,6 +1617,7 @@ bool llm_arch_supports_rs_rollback(const llm_arch & arch) {
+         case LLM_ARCH_RAON1_MINI:
+         case LLM_ARCH_QWEN35:
+         case LLM_ARCH_QWEN35MOE:
++        case LLM_ARCH_QWEN3NEXT:
+         case LLM_ARCH_CLOVER_MOE:
+         case LLM_ARCH_QWEN4EXP:
+         case LLM_ARCH_NEMOCHONK:
+diff --git a/src/llama-bispec.cpp b/src/llama-bispec.cpp
+new file mode 100644
+index 0000000..3e01c64
+--- /dev/null
++++ b/src/llama-bispec.cpp
+@@ -0,0 +1,670 @@
++#include "llama-bispec.h"
++#include "llama-impl.h"
++#include "llama-model.h"
++#include "llama.h"
++#include "bispec_engine.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdlib>
++#include <cstring>
++#include <stdexcept>
++#include <unordered_set>
++
++namespace {
++
++static const char * bispec_mode_name(bispec_mode m) {
++    switch (m) {
++        case BISPEC_MODE_EXACT4:   return "exact4";
++        case BISPEC_MODE_ADAPTIVE: return "adaptive";
++        case BISPEC_MODE_BITAUDIT: return "bitaudit";
++        case BISPEC_MODE_BISPEC2:  return "bispec2";
++        default:                   return "off";
++    }
++}
++
++static bispec_mode parse_bispec_mode(const char * s) {
++    if (!s || s[0] == '\0' || std::strcmp(s, "exact4") == 0)   return BISPEC_MODE_EXACT4;
++    if (std::strcmp(s, "adaptive") == 0)                       return BISPEC_MODE_ADAPTIVE;
++    if (std::strcmp(s, "bitaudit") == 0)                       return BISPEC_MODE_BITAUDIT;
++    if (std::strcmp(s, "bispec2") == 0)                        return BISPEC_MODE_BISPEC2;
++    LLAMA_LOG_WARN("%s: unknown BISPEC_MODE='%s', defaulting to exact4\n", __func__, s);
++    return BISPEC_MODE_EXACT4;
++}
++
++static bool env_truthy(const char * s) {
++    if (!s) return false;
++    return s[0] == '1' || s[0] == 'y' || s[0] == 'Y' || s[0] == 't' || s[0] == 'T';
++}
++
++// Fast advisory top-K next-layer router prediction using host-resident gate_inp [n_embd, n_expert].
++// Uses AVX-512 FMA 4-row tiled scoring from libbispec.a (< 0.1 ms/layer for F32).
++// If next_gate_inp is quantized, lazily caches an F16 copy once (only when BISPEC_PREFETCH=1).
++static void advisory_prefetch_next_layer(
++    bispec_model_state * state,
++    bispec_layer_ctx * ctx,
++    const float * cur_data,
++    int32_t n_tokens,
++    int32_t n_embd) {
++    const struct ggml_tensor * next_gate_inp = ctx->next_gate_inp;
++    if (!state->engine || !next_gate_inp || !next_gate_inp->data) return;
++    const int32_t next_il = ctx->il + 1;
++    if (next_il < 0 || static_cast<uint32_t>(next_il) >= state->n_layer) return;
++    if (next_gate_inp->ne[0] != n_embd || next_gate_inp->ne[1] <= 0) return;
++
++    const int32_t n_exp = static_cast<int32_t>(next_gate_inp->ne[1]);
++    if (static_cast<uint32_t>(n_exp) != state->n_expert) return;
++
++    // Predict from token 0 (the highest-survival token in decode/spec verify).
++    const float * x = cur_data;
++    (void) n_tokens;
++
++    constexpr int32_t K_PRE = 4;
++    int32_t valid_ids[K_PRE] = {};
++    size_t n_valid = 0;
++
++    const uint8_t * base = static_cast<const uint8_t *>(next_gate_inp->data);
++    const size_t row_bytes = next_gate_inp->nb[1];
++    const ggml_type wtype = next_gate_inp->type;
++
++    if (wtype == GGML_TYPE_F32 && next_gate_inp->nb[0] == sizeof(float) && (row_bytes % sizeof(float)) == 0) {
++        n_valid = bispec_router_topk_f32_c(
++            reinterpret_cast<const float *>(base),
++            row_bytes / sizeof(float),
++            x, n_exp, n_embd, K_PRE, valid_ids);
++    } else if (wtype == GGML_TYPE_F16 && next_gate_inp->nb[0] == sizeof(uint16_t) && (row_bytes % sizeof(uint16_t)) == 0) {
++        n_valid = bispec_router_topk_f16_c(
++            reinterpret_cast<const uint16_t *>(base),
++            row_bytes / sizeof(uint16_t),
++            x, n_exp, n_embd, K_PRE, valid_ids);
++    } else {
++        if (!ctx->next_gate_inp_f16_tried) {
++            ctx->next_gate_inp_f16_tried = true;
++            if (wtype == GGML_TYPE_BF16 && next_gate_inp->nb[0] == sizeof(ggml_bf16_t)) {
++                ctx->next_gate_inp_f16.resize(static_cast<size_t>(n_exp) * static_cast<size_t>(n_embd));
++                for (int32_t e = 0; e < n_exp; ++e) {
++                    const ggml_bf16_t * row = reinterpret_cast<const ggml_bf16_t *>(base + static_cast<size_t>(e) * row_bytes);
++                    uint16_t * dst = ctx->next_gate_inp_f16.data() + static_cast<size_t>(e) * static_cast<size_t>(n_embd);
++                    for (int32_t d = 0; d < n_embd; ++d) {
++                        dst[d] = ggml_fp32_to_fp16(ggml_bf16_to_fp32(row[d]));
++                    }
++                }
++            } else {
++                const ggml_type_traits * traits = ggml_get_type_traits(wtype);
++                if (traits && traits->to_float && ggml_is_contiguous(next_gate_inp)) {
++                    std::vector<float> row_tmp(static_cast<size_t>(n_embd));
++                    ctx->next_gate_inp_f16.resize(static_cast<size_t>(n_exp) * static_cast<size_t>(n_embd));
++                    for (int32_t e = 0; e < n_exp; ++e) {
++                        const uint8_t * row_ptr = base + static_cast<size_t>(e) * row_bytes;
++                        traits->to_float(row_ptr, row_tmp.data(), n_embd);
++                        uint16_t * dst = ctx->next_gate_inp_f16.data() + static_cast<size_t>(e) * static_cast<size_t>(n_embd);
++                        for (int32_t d = 0; d < n_embd; ++d) {
++                            dst[d] = ggml_fp32_to_fp16(row_tmp[static_cast<size_t>(d)]);
++                        }
++                    }
++                }
++            }
++        }
++        if (!ctx->next_gate_inp_f16.empty()) {
++            n_valid = bispec_router_topk_f16_c(
++                ctx->next_gate_inp_f16.data(),
++                static_cast<size_t>(n_embd),
++                x, n_exp, n_embd, K_PRE, valid_ids);
++        }
++    }
++
++    if (n_valid > 0) {
++        uint8_t pf_depths[K_PRE];
++        const uint8_t target_d = (state->mode == BISPEC_MODE_EXACT4) ? 4u : 2u;
++        for (size_t k = 0; k < n_valid; ++k) {
++            pf_depths[k] = target_d;
++        }
++        bispec_engine_prefetch_layer(state->engine, static_cast<uint32_t>(next_il), valid_ids, n_valid, pf_depths);
++    }
++}
++
++} // namespace
++
++bispec_model_state::~bispec_model_state() {
++    dump_stats();
++
++    if (trace_fp) {
++        std::lock_guard<std::mutex> lock(trace_mu);
++        if (corr_count > 0) {
++            LLAMA_LOG_INFO("bispec trace: wrote %llu records to %s (mean cross-layer Jaccard overlap = %.4f across %llu pairs)\n",
++                           static_cast<unsigned long long>(trace_records),
++                           trace_path.c_str(),
++                           corr_sum / static_cast<double>(corr_count),
++                           static_cast<unsigned long long>(corr_count));
++        } else {
++            LLAMA_LOG_INFO("bispec trace: wrote %llu records to %s\n",
++                           static_cast<unsigned long long>(trace_records),
++                           trace_path.c_str());
++        }
++        std::fflush(trace_fp);
++        std::fclose(trace_fp);
++        trace_fp = nullptr;
++    }
++
++    if (engine) {
++        bispec_engine_destroy(engine);
++        engine = nullptr;
++    }
++}
++
++void bispec_model_state::write_trace(int32_t il, int32_t n_tokens, int32_t n_used, const int32_t * ids, const float * weights) {
++    if (!trace_fp || n_tokens <= 0 || n_used <= 0 || !ids || !weights) return;
++
++    std::lock_guard<std::mutex> lock(trace_mu);
++    const uint32_t hdr[3] = {
++        static_cast<uint32_t>(il),
++        static_cast<uint32_t>(n_tokens),
++        static_cast<uint32_t>(n_used),
++    };
++    const size_t n_elems = static_cast<size_t>(n_tokens) * static_cast<size_t>(n_used);
++    std::fwrite(hdr, sizeof(uint32_t), 3, trace_fp);
++    std::fwrite(ids, sizeof(int32_t), n_elems, trace_fp);
++    std::fwrite(weights, sizeof(float), n_elems, trace_fp);
++    trace_records++;
++
++    // Online cross-layer lookahead expert Jaccard overlap measurement.
++    std::unordered_set<int32_t> cur_set;
++    cur_set.reserve(n_elems * 2u);
++    for (size_t i = 0; i < n_elems; ++i) {
++        cur_set.insert(ids[i]);
++    }
++    if (prev_layer_il >= 0 && il == prev_layer_il + 1 && !prev_layer_experts.empty()) {
++        std::unordered_set<int32_t> prev_set(prev_layer_experts.begin(), prev_layer_experts.end());
++        size_t inter = 0;
++        for (int32_t e : cur_set) {
++            if (prev_set.count(e)) inter++;
++        }
++        const size_t uni = prev_set.size() + cur_set.size() - inter;
++        if (uni > 0) {
++            corr_sum += static_cast<double>(inter) / static_cast<double>(uni);
++            corr_count++;
++        }
++    }
++    prev_layer_experts.assign(cur_set.begin(), cur_set.end());
++    prev_layer_il = il;
++}
++
++void bispec_model_state::dump_stats() const {
++    if (stats_json_path.empty() || !engine) return;
++
++    bispec_stats_c_t s{};
++    bispec_engine_get_stats(engine, &s);
++
++    FILE * fp = std::fopen(stats_json_path.c_str(), "w");
++    if (!fp) {
++        LLAMA_LOG_WARN("bispec: failed to open BISPEC_STATS_JSON='%s' for writing\n", stats_json_path.c_str());
++        return;
++    }
++
++    std::fprintf(fp,
++        "{\n"
++        "  \"mode\": \"%s\",\n"
++        "  \"cache_mib\": %llu,\n"
++        "  \"base_ratio\": %.4f,\n"
++        "  \"avg_bits\": %.4f,\n"
++        "  \"audit_margin\": %.4f,\n"
++        "  \"prefetch\": %s,\n"
++        "  \"missstop\": %s,\n"
++        "  \"hits_base\": %llu,\n"
++        "  \"hits_full\": %llu,\n"
++        "  \"hits_opportunistic\": %llu,\n"
++        "  \"suffix_upgrades\": %llu,\n"
++        "  \"full_misses\": %llu,\n"
++        "  \"ssd_bytes_read\": %llu,\n"
++        "  \"evicted_p4\": %llu,\n"
++        "  \"evicted_p3\": %llu,\n"
++        "  \"evicted_base\": %llu,\n"
++        "  \"prefetched_experts\": %llu,\n"
++        "  \"readv_coalesced\": %llu,\n"
++        "  \"io_wait_ms\": %.3f,\n"
++        "  \"compute_ms\": %.3f,\n"
++        "  \"overlap_ms\": %.3f,\n"
++        "  \"rss_slab_bytes\": %llu,\n"
++        "  \"pool_a_bytes\": %llu,\n"
++        "  \"pool_b_bytes\": %llu,\n"
++        "  \"n_base_frames\": %zu,\n"
++        "  \"n_suf_frames\": %zu,\n"
++        "  \"ewma_miss_rate\": %.4f,\n"
++        "  \"audit_checks\": %llu,\n"
++        "  \"audit_rollbacks\": %llu,\n"
++        "  \"bispec2_stage1_calls\": %llu,\n"
++        "  \"bispec2_stage2_calls\": %llu,\n"
++        "  \"bispec2_saved_tokens\": %llu,\n"
++        "  \"missstop_calls\": %llu,\n"
++        "  \"missstop_early_stops\": %llu,\n"
++        "  \"missstop_drafted_tokens\": %llu,\n"
++        "  \"trace_records\": %llu,\n"
++        "  \"trace_cross_layer_jaccard\": %.4f\n"
++        "}\n",
++        bispec_mode_name(mode),
++        static_cast<unsigned long long>(cache_mib),
++        base_ratio,
++        avg_bits,
++        audit_margin,
++        prefetch ? "true" : "false",
++        missstop ? "true" : "false",
++        static_cast<unsigned long long>(s.hits_base),
++        static_cast<unsigned long long>(s.hits_full),
++        static_cast<unsigned long long>(s.hits_opportunistic),
++        static_cast<unsigned long long>(s.suffix_upgrades),
++        static_cast<unsigned long long>(s.full_misses),
++        static_cast<unsigned long long>(s.ssd_bytes_read),
++        static_cast<unsigned long long>(s.evicted_p4),
++        static_cast<unsigned long long>(s.evicted_p3),
++        static_cast<unsigned long long>(s.evicted_base),
++        static_cast<unsigned long long>(s.prefetched_experts),
++        static_cast<unsigned long long>(s.readv_coalesced),
++        s.io_wait_ms,
++        s.compute_ms,
++        s.overlap_ms,
++        static_cast<unsigned long long>(s.rss_slab_bytes),
++        static_cast<unsigned long long>(s.pool_a_bytes),
++        static_cast<unsigned long long>(s.pool_b_bytes),
++        s.n_base_frames,
++        s.n_suf_frames,
++        bispec_engine_get_miss_rate(engine),
++        static_cast<unsigned long long>(audit_checks.load(std::memory_order_relaxed)),
++        static_cast<unsigned long long>(audit_rollbacks.load(std::memory_order_relaxed)),
++        static_cast<unsigned long long>(bispec2_stage1_calls.load(std::memory_order_relaxed)),
++        static_cast<unsigned long long>(bispec2_stage2_calls.load(std::memory_order_relaxed)),
++        static_cast<unsigned long long>(bispec2_saved_tokens.load(std::memory_order_relaxed)),
++        static_cast<unsigned long long>(missstop_calls.load(std::memory_order_relaxed)),
++        static_cast<unsigned long long>(missstop_early_stops.load(std::memory_order_relaxed)),
++        static_cast<unsigned long long>(missstop_drafted_tokens.load(std::memory_order_relaxed)),
++        static_cast<unsigned long long>(trace_records),
++        corr_count > 0 ? (corr_sum / static_cast<double>(corr_count)) : 0.0);
++    std::fclose(fp);
++}
++
++std::shared_ptr<bispec_model_state> bispec_init_from_env(
++    uint32_t model_n_layer,
++    uint32_t model_n_expert,
++    uint32_t model_n_embd,
++    uint32_t model_n_ff_exp,
++    int32_t  num_threads_hint,
++    bool     dry_run) {
++    if (model_n_expert == 0) {
++        return nullptr;
++    }
++
++    const char * cabp_env  = std::getenv("BISPEC_CABP");
++    const char * trace_env = std::getenv("BISPEC_TRACE_OUT");
++
++    const bool has_cabp  = (cabp_env  && cabp_env[0]  != '\0');
++    const bool has_trace = !dry_run && (trace_env && trace_env[0] != '\0');
++    if (!has_cabp && !has_trace) {
++        return nullptr;
++    }
++
++    uint32_t cabp_n_layer = model_n_layer;
++    // Peek CABP header dimensions first so a MoE draft model never allocates the target's slab cache.
++    if (has_cabp) {
++        FILE * hf = std::fopen(cabp_env, "rb");
++        if (hf) {
++            uint8_t hbuf[64] = {};
++            const size_t got = std::fread(hbuf, 1, sizeof(hbuf), hf);
++            std::fclose(hf);
++            if (got >= 36 && std::memcmp(hbuf, "CABP0001", 8) == 0) {
++                uint32_t c_n_layer = 0, c_n_expert = 0, c_n_embd = 0, c_n_ff = 0;
++                std::memcpy(&c_n_layer,  hbuf + 16, 4);
++                std::memcpy(&c_n_expert, hbuf + 20, 4);
++                std::memcpy(&c_n_embd,   hbuf + 24, 4);
++                std::memcpy(&c_n_ff,     hbuf + 28, 4);
++                if (c_n_expert != model_n_expert || c_n_embd != model_n_embd ||
++                    (model_n_ff_exp > 0 && c_n_ff != model_n_ff_exp)) {
++                    LLAMA_LOG_INFO("bispec: skipping '%s' for model (expert=%u/%u embd=%u/%u ff=%u/%u)\n",
++                                   cabp_env, model_n_expert, c_n_expert, model_n_embd, c_n_embd, model_n_ff_exp, c_n_ff);
++                    return nullptr;
++                }
++                cabp_n_layer = std::min(model_n_layer, c_n_layer);
++            }
++        }
++    }
++
++    auto state = std::make_shared<bispec_model_state>();
++    state->n_layer  = cabp_n_layer;
++    state->n_expert = model_n_expert;
++    state->dry_run  = dry_run && has_cabp;
++
++    if (dry_run) {
++        state->layer_ctxs.resize(model_n_layer);
++        for (uint32_t il = 0; il < model_n_layer; ++il) {
++            state->layer_ctxs[il] = { state.get(), static_cast<int32_t>(il), nullptr };
++        }
++        return state;
++    }
++
++    if (has_trace) {
++        state->trace_path = trace_env;
++        FILE * fp = std::fopen(trace_env, "wb");
++        if (!fp) {
++            throw std::runtime_error(format("bispec: failed to open BISPEC_TRACE_OUT='%s'", trace_env));
++        }
++        const char magic[8] = {'T', 'R', 'A', 'C', '0', '0', '0', '1'};
++        const uint32_t meta[2] = { model_n_layer, model_n_expert };
++        std::fwrite(magic, 1, 8, fp);
++        std::fwrite(meta, sizeof(uint32_t), 2, fp);
++        state->trace_fp = fp;
++        LLAMA_LOG_INFO("bispec: routing trace enabled -> %s (n_layer=%u, n_expert=%u)\n",
++                       trace_env, model_n_layer, model_n_expert);
++    }
++
++    if (has_cabp) {
++        if (const char * s = std::getenv("BISPEC_CACHE_MIB")) {
++            const long long v = std::atoll(s);
++            if (v > 0) state->cache_mib = static_cast<uint64_t>(v);
++        }
++        if (const char * s = std::getenv("BISPEC_BASE_RATIO")) {
++            const float v = std::strtof(s, nullptr);
++            if (v > 0.05f && v <= 1.0f) state->base_ratio = v;
++        }
++        state->mode = parse_bispec_mode(std::getenv("BISPEC_MODE"));
++        if (const char * s = std::getenv("BISPEC_AVG_BITS")) {
++            const float v = std::strtof(s, nullptr);
++            if (v >= 1.0f && v <= 4.0f) state->avg_bits = v;
++        }
++        if (const char * s = std::getenv("BISPEC_AUDIT_MARGIN")) {
++            const float v = std::strtof(s, nullptr);
++            if (v >= 0.0f) state->audit_margin = v;
++        }
++        state->prefetch = env_truthy(std::getenv("BISPEC_PREFETCH"));
++        state->missstop = env_truthy(std::getenv("BISPEC_MISSSTOP"));
++        if (const char * s = std::getenv("BISPEC_STATS_JSON")) {
++            if (s[0] != '\0') state->stats_json_path = s;
++        }
++
++        bispec_config_t cfg{};
++        cfg.cabp_path                   = cabp_env;
++        cfg.cache_budget_bytes          = state->cache_mib * 1024ull * 1024ull;
++        cfg.base_pool_fraction          = state->base_ratio;
++        cfg.num_threads                 = (num_threads_hint > 0) ? num_threads_hint : 4;
++        cfg.max_batch_tokens            = 32;
++        cfg.allow_opportunistic_upgrade = 1;
++        cfg.nta_hint_for_m1             = 1;
++
++        char err_buf[512] = {};
++        state->engine = bispec_engine_create(&cfg, err_buf, sizeof(err_buf));
++        if (!state->engine) {
++            throw std::runtime_error(format("bispec_engine_create failed for '%s': %s", cabp_env, err_buf));
++        }
++
++        bispec_model_info_t info{};
++        bispec_engine_get_info(state->engine, &info);
++        state->n_layer  = std::min(state->n_layer, info.n_layer);
++        state->n_expert = info.n_expert;
++
++        LLAMA_LOG_INFO(
++            "bispec: initialized '%s' mode=%s cache=%llu MiB (PoolA=%zu base, PoolB=%zu suf) base_ratio=%.2f avg_bits=%.2f audit_margin=%.2f prefetch=%d missstop=%d\n",
++            cabp_env,
++            bispec_mode_name(state->mode),
++            static_cast<unsigned long long>(state->cache_mib),
++            info.n_base_frames,
++            info.n_suf_frames,
++            state->base_ratio,
++            state->avg_bits,
++            state->audit_margin,
++            state->prefetch ? 1 : 0,
++            state->missstop ? 1 : 0);
++    }
++
++    state->layer_ctxs.resize(model_n_layer);
++    for (uint32_t il = 0; il < model_n_layer; ++il) {
++        state->layer_ctxs[il] = { state.get(), static_cast<int32_t>(il), nullptr };
++    }
++
++    return state;
++}
++
++void bispec_trace_ggml_cb(
++    struct ggml_tensor * /*dst*/,
++    const struct ggml_tensor * weights,
++    const struct ggml_tensor * ids,
++    int ith,
++    int /*nth*/,
++    void * userdata) {
++    if (ith != 0 || !userdata || !weights || !ids) return;
++    auto * ctx = static_cast<bispec_layer_ctx *>(userdata);
++    if (!ctx->state || !ctx->state->has_tracer()) return;
++
++    const int32_t n_used   = static_cast<int32_t>(ids->ne[0]);
++    const int32_t n_tokens = static_cast<int32_t>(ids->ne[1]);
++    ctx->state->write_trace(
++        ctx->il, n_tokens, n_used,
++        static_cast<const int32_t *>(ids->data),
++        static_cast<const float *>(weights->data));
++}
++
++void bispec_moe_ffn_ggml_cb(
++    struct ggml_tensor * dst,
++    const struct ggml_tensor * cur,
++    const struct ggml_tensor * ids,
++    const struct ggml_tensor * weights,
++    int ith,
++    int nth,
++    void * userdata) {
++    if (!userdata || !dst || !cur || !ids || !weights) return;
++    auto * ctx = static_cast<bispec_layer_ctx *>(userdata);
++    bispec_model_state * state = ctx->state;
++    if (!state || !state->engine) return;
++
++    const int32_t n_embd   = static_cast<int32_t>(cur->ne[0]);
++    const int32_t n_tokens = static_cast<int32_t>(cur->ne[1]);
++    const int32_t n_used   = static_cast<int32_t>(ids->ne[0]);
++
++    const float   * cur_d = static_cast<const float *>(cur->data);
++    const int32_t * ids_d = static_cast<const int32_t *>(ids->data);
++    const float   * wts_d = static_cast<const float *>(weights->data);
++    float         * out_d = static_cast<float *>(dst->data);
++
++    // Optional routing trace inside the same op (zero extra graph node in BiSPEC mode!).
++    if (ith == 0 && state->has_tracer()) {
++        state->write_trace(ctx->il, n_tokens, n_used, ids_d, wts_d);
++    }
++
++    const float   * surv_ptr    = nullptr;
++    const uint8_t * depths_ptr  = nullptr;
++    uint8_t         default_d   = 4u;
++    float           target_bits = 0.0f;
++
++    if (ith == 0) {
++        if (state->force_exact_next || state->mode == BISPEC_MODE_EXACT4) {
++            default_d   = 4u;
++            target_bits = 0.0f;
++        } else if (state->mode == BISPEC_MODE_BISPEC2) {
++            if (static_cast<int32_t>(state->token_depths_override.size()) == n_tokens) {
++                depths_ptr = state->token_depths_override.data();
++                default_d  = 2u;
++            } else {
++                default_d = 4u;
++            }
++        } else if (state->mode == BISPEC_MODE_ADAPTIVE || state->mode == BISPEC_MODE_BITAUDIT) {
++            if (static_cast<int32_t>(state->token_depths_override.size()) == n_tokens) {
++                depths_ptr = state->token_depths_override.data();
++                default_d  = 2u;
++            } else {
++                default_d   = 2u;
++                target_bits = state->avg_bits;
++                if (static_cast<int32_t>(state->survival_probs.size()) == n_tokens) {
++                    surv_ptr = state->survival_probs.data();
++                }
++            }
++        }
++        bispec_engine_set_exact_tok0(
++            state->engine,
++            (state->mode == BISPEC_MODE_BITAUDIT && surv_ptr != nullptr && n_tokens >= 2 && depths_ptr == nullptr) ? 1 : 0);
++    }
++
++    char err_buf[512] = {};
++    const int rc = bispec_engine_forward_layer_ggml(
++        state->engine,
++        ctx->il,
++        n_tokens,
++        n_used,
++        cur_d,
++        ids_d,
++        wts_d,
++        out_d,
++        ith,
++        nth,
++        surv_ptr,
++        0,
++        default_d,
++        2u,
++        4u,
++        depths_ptr,
++        target_bits,
++        (ith == 0) ? err_buf : nullptr,
++        sizeof(err_buf));
++    if (rc != 0 && ith == 0) {
++        GGML_ABORT("bispec_engine_forward_layer_ggml failed at layer %d: %s", ctx->il, err_buf);
++    }
++
++    if (ith == 0) {
++        if (state->prefetch && ctx->next_gate_inp != nullptr) {
++            advisory_prefetch_next_layer(state, ctx, cur_d, n_tokens, n_embd);
++        }
++        if (state->last_moe_il >= 0 && ctx->il == state->last_moe_il) {
++            state->survival_probs.clear();
++            state->token_depths_override.clear();
++            state->force_exact_next = false;
++        }
++    }
++}
++
++//
++// Public C API (no-ops when BISPEC_CABP is unset)
++//
++
++bool llama_bispec_is_enabled(const struct llama_model * model) {
++    return model && model->bispec_state && model->bispec_state->engine != nullptr;
++}
++
++int32_t llama_bispec_get_mode(const struct llama_model * model) {
++    if (!llama_bispec_is_enabled(model)) return BISPEC_MODE_OFF;
++    return static_cast<int32_t>(model->bispec_state->mode);
++}
++
++bool llama_bispec_missstop_enabled(const struct llama_model * model) {
++    return llama_bispec_is_enabled(model) && model->bispec_state->missstop;
++}
++
++float llama_bispec_get_audit_margin(const struct llama_model * model) {
++    if (!llama_bispec_is_enabled(model)) return 0.0f;
++    return model->bispec_state->audit_margin;
++}
++
++float llama_bispec_get_miss_rate(const struct llama_model * model) {
++    if (!llama_bispec_is_enabled(model)) return 0.0f;
++    return bispec_engine_get_miss_rate(model->bispec_state->engine);
++}
++
++void llama_bispec_set_survival(struct llama_model * model, const float * probs, int32_t n_tokens) {
++    if (!llama_bispec_is_enabled(model)) return;
++    auto & st = *model->bispec_state;
++    if (!probs || n_tokens <= 0) {
++        st.survival_probs.clear();
++        return;
++    }
++    st.survival_probs.assign(probs, probs + n_tokens);
++}
++
++void llama_bispec_set_token_depths(struct llama_model * model, const uint8_t * depths, int32_t n_tokens) {
++    if (!llama_bispec_is_enabled(model)) return;
++    auto & st = *model->bispec_state;
++    if (!depths || n_tokens <= 0) {
++        st.token_depths_override.clear();
++        return;
++    }
++    st.token_depths_override.assign(depths, depths + n_tokens);
++}
++
++void llama_bispec_force_exact_next(struct llama_model * model, bool force) {
++    if (!llama_bispec_is_enabled(model)) return;
++    model->bispec_state->force_exact_next = force;
++}
++
++uint8_t llama_bispec_get_token_min_depth(const struct llama_model * model, int32_t token_idx) {
++    if (!llama_bispec_is_enabled(model)) return 4u;
++    return bispec_engine_get_token_min_depth(model->bispec_state->engine, token_idx);
++}
++
++void llama_bispec_record_audit(struct llama_model * model, bool rolled_back) {
++    if (!llama_bispec_is_enabled(model)) return;
++    model->bispec_state->audit_checks.fetch_add(1, std::memory_order_relaxed);
++    if (rolled_back) {
++        model->bispec_state->audit_rollbacks.fetch_add(1, std::memory_order_relaxed);
++    }
++}
++
++void llama_bispec_record_bispec2(struct llama_model * model, bool ran_stage2, int32_t saved_tokens) {
++    if (!llama_bispec_is_enabled(model)) return;
++    model->bispec_state->bispec2_stage1_calls.fetch_add(1, std::memory_order_relaxed);
++    if (ran_stage2) {
++        model->bispec_state->bispec2_stage2_calls.fetch_add(1, std::memory_order_relaxed);
++    }
++    if (saved_tokens > 0) {
++        model->bispec_state->bispec2_saved_tokens.fetch_add(static_cast<uint64_t>(saved_tokens), std::memory_order_relaxed);
++    }
++}
++
++void llama_bispec_record_missstop(struct llama_model * model, int32_t n_drafted, bool stopped_early, float accept_rate) {
++    if (!llama_bispec_is_enabled(model)) return;
++    model->bispec_state->missstop_calls.fetch_add(1, std::memory_order_relaxed);
++    if (stopped_early) {
++        model->bispec_state->missstop_early_stops.fetch_add(1, std::memory_order_relaxed);
++    }
++    if (n_drafted > 0) {
++        model->bispec_state->missstop_drafted_tokens.fetch_add(static_cast<uint64_t>(n_drafted), std::memory_order_relaxed);
++    }
++    model->bispec_state->last_accept_rate.store(std::max(0.0f, std::min(1.0f, accept_rate)), std::memory_order_relaxed);
++}
++
++bool llama_bispec_should_stop_draft(const struct llama_model * model, int32_t pos_idx, float conf_j, float ewma_alpha, int32_t max_draft) {
++    if (!llama_bispec_missstop_enabled(model)) return false;
++    const float mr = std::max(0.0f, std::min(1.0f, bispec_engine_get_miss_rate(model->bispec_state->engine)));
++    const float a  = std::max(0.0f, std::min(1.0f, ewma_alpha));
++    // Calibrated for real Qwen3-0.6B -> Qwen3-Next-80B acceptance (0.55..0.85) under SSD-streamed MoE:
++    // preserve batch amortization (gamma >= 3..4 at high miss rates) and avoid cutting 0.45..0.59 tokens.
++    const float gamma_f = 2.0f + 6.0f * a * (1.0f - 0.45f * mr);
++    const int32_t gamma_cap = std::max(1, max_draft);
++    const int32_t gamma_opt = std::max(1, std::min(gamma_cap, static_cast<int32_t>(std::lround(gamma_f))));
++    const float tau_conf = 0.15f + 0.35f * mr;
++    return (conf_j < tau_conf) || ((pos_idx + 1) >= gamma_opt);
++}
++
++bool llama_bispec_should_stop_draft_mtp(const struct llama_model * model, int32_t pos_idx, float conf_j, float p_surv, float ewma_alpha, int32_t max_draft) {
++    (void) ewma_alpha;
++    (void) max_draft;
++    if (!llama_bispec_missstop_enabled(model)) return false;
++    const float mr = std::max(0.0f, std::min(1.0f, bispec_engine_get_miss_rate(model->bispec_state->engine)));
++
++    static const float env_pmin = []() -> float {
++        const char * s = std::getenv("BISPEC_MISSSTOP_PMIN");
++        return (s && s[0] != '\0') ? std::strtof(s, nullptr) : -1.0f;
++    }();
++    static const float env_surv = []() -> float {
++        const char * s = std::getenv("BISPEC_MISSSTOP_SURV");
++        return (s && s[0] != '\0') ? std::strtof(s, nullptr) : -1.0f;
++    }();
++
++    const float tau_conf = (env_pmin >= 0.0f) ? env_pmin : (0.20f + 0.30f * mr);
++    const float tau_surv = (env_surv >= 0.0f) ? env_surv : (0.14f + 0.20f * mr);
++
++    if (conf_j < tau_conf) {
++        return true;
++    }
++    if (pos_idx >= 1 && p_surv < tau_surv) {
++        return true;
++    }
++    return false;
++}
++
++void llama_bispec_dump_stats(const struct llama_model * model) {
++    if (!llama_bispec_is_enabled(model)) return;
++    model->bispec_state->dump_stats();
++}
+diff --git a/src/llama-bispec.h b/src/llama-bispec.h
+new file mode 100644
+index 0000000..445a9c4
+--- /dev/null
++++ b/src/llama-bispec.h
+@@ -0,0 +1,134 @@
++#pragma once
++
++#include "ggml.h"
++
++#include <atomic>
++#include <cstdint>
++#include <cstdio>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <vector>
++
++struct bispec_engine;
++struct llama_model;
++
++enum bispec_mode {
++    BISPEC_MODE_OFF      = 0,
++    BISPEC_MODE_EXACT4   = 1,
++    BISPEC_MODE_ADAPTIVE = 2,
++    BISPEC_MODE_BITAUDIT = 3,
++    BISPEC_MODE_BISPEC2  = 4,
++};
++
++struct bispec_model_state;
++
++struct bispec_layer_ctx {
++    bispec_model_state        * state         = nullptr;
++    int32_t                     il            = 0;
++    const struct ggml_tensor  * next_gate_inp = nullptr;
++    std::vector<uint16_t>       next_gate_inp_f16;
++    bool                        next_gate_inp_f16_tried = false;
++};
++
++struct bispec_model_state {
++    bispec_engine * engine = nullptr;
++
++    uint32_t    n_layer      = 0;
++    uint32_t    n_expert     = 0;
++    int32_t     first_moe_il = -1;
++    int32_t     last_moe_il  = -1;
++
++    // Runtime configuration (parsed from BISPEC_* env vars).
++    bispec_mode mode         = BISPEC_MODE_OFF;
++    uint64_t    cache_mib    = 5400;
++    float       base_ratio   = 0.63f;
++    float       avg_bits     = 2.5f;
++    float       audit_margin = 2.5f;
++    bool        prefetch     = false;
++    bool        missstop     = false;
++    std::string stats_json_path;
++
++    // Optional binary routing trace logger (works in BOTH stock Q4_K_M and BiSPEC modes!).
++    std::string          trace_path;
++    FILE               * trace_fp = nullptr;
++    std::mutex           trace_mu;
++    std::vector<int32_t> prev_layer_experts;
++    int32_t              prev_layer_il = -1;
++    double               corr_sum      = 0.0;
++    uint64_t             corr_count    = 0;
++    uint64_t             trace_records = 0;
++
++    // Lifetime-stable per-layer callback userdata pointers passed to ggml_map_custom2/3.
++    std::vector<bispec_layer_ctx> layer_ctxs;
++
++    // Per-batch speculative control state (read by ith == 0).
++    std::vector<float>   survival_probs;
++    std::vector<uint8_t> token_depths_override;
++    bool                 force_exact_next = false;
++
++    // Telemetry counters written to BISPEC_STATS_JSON on destruction / dump.
++    std::atomic<uint64_t> audit_checks{0};
++    std::atomic<uint64_t> audit_rollbacks{0};
++    std::atomic<uint64_t> bispec2_stage1_calls{0};
++    std::atomic<uint64_t> bispec2_stage2_calls{0};
++    std::atomic<uint64_t> bispec2_saved_tokens{0};
++    std::atomic<uint64_t> missstop_calls{0};
++    std::atomic<uint64_t> missstop_early_stops{0};
++    std::atomic<uint64_t> missstop_drafted_tokens{0};
++    std::atomic<float>    last_accept_rate{0.5f};
++
++    bool        dry_run      = false;
++
++    bispec_model_state() = default;
++    ~bispec_model_state();
++
++    bispec_model_state(const bispec_model_state &) = delete;
++    bispec_model_state & operator=(const bispec_model_state &) = delete;
++
++    bool handles_layer(int32_t il) const {
++        return (engine != nullptr || dry_run) && il >= 0 && static_cast<uint32_t>(il) < n_layer;
++    }
++
++    bool has_tracer() const {
++        return trace_fp != nullptr;
++    }
++
++    bispec_layer_ctx * layer_ctx(int32_t il) {
++        if (il < 0 || static_cast<size_t>(il) >= layer_ctxs.size()) {
++            return nullptr;
++        }
++        return &layer_ctxs[static_cast<size_t>(il)];
++    }
++
++    void write_trace(int32_t il, int32_t n_tokens, int32_t n_used, const int32_t * ids, const float * weights);
++    void dump_stats() const;
++};
++
++// Initialize bispec_model_state from environment variables (returns nullptr when neither
++// BISPEC_CABP nor BISPEC_TRACE_OUT is set, keeping stock llama.cpp 100% untouched).
++std::shared_ptr<bispec_model_state> bispec_init_from_env(
++    uint32_t model_n_layer,
++    uint32_t model_n_expert,
++    uint32_t model_n_embd,
++    uint32_t model_n_ff_exp,
++    int32_t  num_threads_hint,
++    bool     dry_run);
++
++// ggml custom ops.
++void bispec_trace_ggml_cb(
++    struct ggml_tensor * dst,
++    const struct ggml_tensor * weights,
++    const struct ggml_tensor * ids,
++    int ith,
++    int nth,
++    void * userdata);
++
++void bispec_moe_ffn_ggml_cb(
++    struct ggml_tensor * dst,
++    const struct ggml_tensor * cur,
++    const struct ggml_tensor * ids,
++    const struct ggml_tensor * weights,
++    int ith,
++    int nth,
++    void * userdata);
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index eaa7e7f..d4eba7e 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -211,7 +211,7 @@ llama_context::llama_context(
+     // TODO: consider a dedicated llm_arch_supports_rs_replay helper for the delta-net architecture list
+     // delta-net rollback keeps one state and the inputs of the last ubatch; the gdn op replays the kept tokens before the new ones
+     cparams.rs_replay = cparams.n_rs_seq > 0 && (
+-            model.arch == LLM_ARCH_QWEN35 || model.arch == LLM_ARCH_QWEN35MOE || model.arch == LLM_ARCH_QWEN4EXP ||
++            model.arch == LLM_ARCH_QWEN35 || model.arch == LLM_ARCH_QWEN35MOE || model.arch == LLM_ARCH_QWEN3NEXT || model.arch == LLM_ARCH_QWEN4EXP ||
+             model.arch == LLM_ARCH_CLOVER_MOE || model.arch == LLM_ARCH_NEMOCHONK ||
+             // KDA
+             model.arch == LLM_ARCH_KIMI_K3 || model.arch == LLM_ARCH_KIMI_K31 || model.arch == LLM_ARCH_GLM5_NEXT ||
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 709bdd7..f4ce76f 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -1,6 +1,7 @@
+ #include "llama-graph.h"
+ 
+ #include "llama-impl.h"
++#include "llama-bispec.h"
+ #include "llama-model.h"
+ #include "llama-moe-cache.h"
+ #include "llama-batch.h"
+@@ -2700,11 +2701,50 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+         selected_experts = build_inp_moe_ids(n_expert_used, n_tokens);
+ 
+         // host experts: compute the ids on the device, as the router ids are, because the MoE cache and the expert copy read them there
+-        if (down_exps->buffer && ggml_backend_buffer_is_host(down_exps->buffer)) {
++        if (down_exps && down_exps->buffer && ggml_backend_buffer_is_host(down_exps->buffer)) {
+             selected_experts = ggml_cont(ctx0, selected_experts);
+         }
+     }
+ 
++    // BiSPEC fused MoE FFN path (and stock-mode routing tracer when BISPEC_TRACE_OUT is set).
++    if (model.bispec_state && il >= 0) {
++        const bool swiglu_unclamped = (static_cast<size_t>(il) >= hparams.swiglu_clamp_exp.size()) ||
++                                      (hparams.swiglu_clamp_exp[il] <= 1e-6f);
++        const bool bispec_fast_path = model.bispec_state->handles_layer(il) &&
++                                      type_op == LLM_FFN_SILU &&
++                                      !weight_before_ffn &&
++                                      !down_exps_b &&
++                                      !post_exp_norm &&
++                                      swiglu_unclamped;
++        if (bispec_fast_path) {
++            ggml_tensor * cur_c = cur;
++            if (cur_c->type != GGML_TYPE_F32) {
++                cur_c = ggml_cast(ctx0, cur_c, GGML_TYPE_F32);
++            }
++            if (!ggml_is_contiguous(cur_c)) {
++                cur_c = ggml_cont(ctx0, cur_c);
++            }
++            ggml_tensor * ids_c = ggml_is_contiguous(selected_experts) ? selected_experts : ggml_cont(ctx0, selected_experts);
++            ggml_tensor * w_2d  = ggml_is_contiguous(weights) ? weights : ggml_cont(ctx0, weights);
++            w_2d = ggml_reshape_2d(ctx0, w_2d, n_expert_used, n_tokens);
++            ggml_tensor * experts = ggml_map_custom3(
++                ctx0, cur_c, ids_c, w_2d,
++                bispec_moe_ffn_ggml_cb, GGML_N_TASKS_MAX,
++                model.bispec_state->layer_ctx(il));
++            cb(experts, "ffn_moe_out", il);
++            return experts;
++        } else if (model.bispec_state->has_tracer()) {
++            ggml_tensor * ids_c = ggml_is_contiguous(selected_experts) ? selected_experts : ggml_cont(ctx0, selected_experts);
++            ggml_tensor * w_2d  = ggml_is_contiguous(weights) ? weights : ggml_cont(ctx0, weights);
++            w_2d = ggml_reshape_2d(ctx0, w_2d, n_expert_used, n_tokens);
++            ggml_tensor * tr = ggml_map_custom2_inplace(
++                ctx0, w_2d, ids_c,
++                bispec_trace_ggml_cb, 1,
++                model.bispec_state->layer_ctx(il));
++            ggml_build_forward_expand(gf, tr);
++        }
++    }
++
+     // compute the expert input before the slot lookup, so that the scheduler prefetches it for the CPU part (the router can read a different tensor)
+     ggml_build_forward_expand(gf, cur);
+ 
+diff --git a/src/llama-memory-recurrent.cpp b/src/llama-memory-recurrent.cpp
+index cb00a9f..743bf5a 100644
+--- a/src/llama-memory-recurrent.cpp
++++ b/src/llama-memory-recurrent.cpp
+@@ -124,7 +124,10 @@ llama_memory_recurrent::llama_memory_recurrent(
+             // k [S_k, H_k, n_pend], v [S_v, H_v, n_pend], gb [g0, H_v, 2*n_pend]: separate rows, so that a split by heads
+             // is one axis of each (-sm tensor). The gate is a scalar per head (g0 = 1), or per key dim for KDA (g0 = S_v)
+             const bool    kda  = hparams.n_embd_head_kda != 0;
+-            const int64_t n_k  = kda ? (int64_t) hparams.n_embd_head_kda*hparams.n_head() : (int64_t) hparams.ssm_d_state*hparams.ssm_n_group;
++            const int64_t n_k  = kda ? (int64_t) hparams.n_embd_head_kda*hparams.n_head()
++                                     : (model.arch == LLM_ARCH_QWEN3NEXT
++                                         ? (int64_t) hparams.ssm_d_state*hparams.ssm_dt_rank
++                                         : (int64_t) hparams.ssm_d_state*hparams.ssm_n_group);
+             int64_t       n_v  = kda ? n_k : (int64_t) hparams.ssm_d_inner;
+             if (!kda && n_steps > 1) {
+                 n_v = (int64_t) hparams.ssm_d_state*hparams.ssm_n_group;
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index 43d001b..35e5fa8 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -15,6 +15,10 @@
+ #include <regex>
+ #include <unordered_set>
+ 
++#ifdef __linux__
++#include <fcntl.h>
++#endif
++
+ static const size_t kiB = 1024;
+ static const size_t MiB = 1024*kiB;
+ static const size_t GiB = 1024*MiB;
+@@ -1871,6 +1875,9 @@ bool llama_model_loader::load_all_data(
+     // staging buffer for non-host buffers without async uploads, reused because a fresh allocation per tensor page faults on every load
+     // allocated from the CPU buffer type, which uses vm_allocate on Apple platforms, so freeing it returns its pages to the OS right away
+     ggml_backend_buffer_ptr read_buf;
++#ifdef __linux__
++    size_t last_fadv_done = size_done;
++#endif
+     for (struct ggml_tensor * cur : tensors) {
+         const auto * weight = get_weight(ggml_get_name(cur));
+         if (weight == nullptr) {
+@@ -2021,6 +2028,14 @@ bool llama_model_loader::load_all_data(
+         }
+ 
+         size_done += n_size;
++#ifdef __linux__
++        if (!use_mmap && (size_done - last_fadv_done >= 64 * MiB)) {
++            for (const auto & f : files) {
++                posix_fadvise(f->file_id(), 0, 0, POSIX_FADV_DONTNEED);
++            }
++            last_fadv_done = size_done;
++        }
++#endif
+     }
+ 
+     // free temporary resources used for async uploads
+@@ -2059,6 +2074,13 @@ bool llama_model_loader::load_all_data(
+                 }
+             }
+         }
++#ifdef __linux__
++        if (!use_mmap) {
++            for (const auto & f : files) {
++                posix_fadvise(f->file_id(), 0, 0, POSIX_FADV_DONTNEED);
++            }
++        }
++#endif
+         if (progress_callback) {
+             // Even though the model is done loading, we still honor
+             // cancellation since we need to free allocations.
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 2ad84fe..7ea83ed 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -1,6 +1,7 @@
+ #include "llama-model.h"
+ 
+ #include "llama-arch.h"
++#include "llama-bispec.h"
+ #include "llama-ext.h"
+ #include "llama-hparams.h"
+ #include "llama-impl.h"
+@@ -2017,6 +2018,11 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+         layers.resize(hparams.n_layer_all);
+ 
+         // call the per-model loading function
++        {
++            const uint32_t n_ff_exp_hint = hparams.n_ff_exp() > 0 ? hparams.n_ff_exp() : (hparams.n_layer() > 0 ? hparams.n_ff(0) : 0);
++            bispec_state = bispec_init_from_env(hparams.n_layer(), hparams.n_expert, hparams.n_embd, n_ff_exp_hint, 4, ml.no_alloc);
++        }
++
+         load_arch_tensors(ml);
+ 
+         for (int i = 0; i < n_layer_all; ++i) {
+@@ -2033,6 +2039,19 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+             }
+         }
+         post_arch_tensors(ml);
++        if (bispec_state) {
++            for (uint32_t i = 0; i < hparams.n_layer() && i < layers.size(); ++i) {
++                if (layers[i].ffn_gate_inp != nullptr) {
++                    if (bispec_state->first_moe_il < 0) {
++                        bispec_state->first_moe_il = static_cast<int32_t>(i);
++                    }
++                    bispec_state->last_moe_il = static_cast<int32_t>(i);
++                }
++                if (i + 1 < hparams.n_layer() && i + 1 < layers.size() && i < bispec_state->layer_ctxs.size()) {
++                    bispec_state->layer_ctxs[i].next_gate_inp = layers[i + 1].ffn_gate_inp;
++                }
++            }
++        }
+         for (size_t i = 0; i < layer_reuse.size(); ++i) {
+             layers[n_layer_all + i] = layers[layer_reuse[i]];
+             pimpl->dev_layer[n_layer_all + i] = pimpl->dev_layer[layer_reuse[i]];
+@@ -2065,8 +2084,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+     // simple heuristic to disable prefetch when it is (probably) not helpful
+     // if the model (without the lazy tensors, which are never prefetched) is larger than host RAM, then the first shards may be evicted before they are uploaded,
+     // defeating the purpose of prefetching in the first place
+-    bool prefetch = true;
+-    if (ml.use_mmap && !use_mlock && act_gpu_layers > 0) {
++    bool prefetch = !(bispec_state && bispec_state->engine != nullptr);
++    if (prefetch && ml.use_mmap && !use_mlock && act_gpu_layers > 0) {
+         size_t free, total;
+         ggml_backend_dev_memory(cpu_dev, &free, &total);
+         prefetch = !has_host_exps && (total == 0 || ml.n_bytes - ml.lazy.n_bytes() <= total);
+@@ -2583,6 +2602,16 @@ void llama_model_base::load_tensors_hadamard() {
+ }
+ 
+ ggml_tensor * llama_model_base::create_tensor(llama_model_loader & ml, const LLM_TN_IMPL & tn, const std::initializer_list<int64_t> & ne, int flags) {
++    // Zero-RAM expert offloading when BiSPEC serves routed experts from experts.cabp.
++    if (bispec_state && bispec_state->handles_layer(tn.bid) &&
++        tn.suffix != nullptr && strcmp(tn.suffix, "weight") == 0 &&
++        (tn.tensor == LLM_TENSOR_FFN_GATE_EXPS ||
++         tn.tensor == LLM_TENSOR_FFN_UP_EXPS   ||
++         tn.tensor == LLM_TENSOR_FFN_DOWN_EXPS ||
++         tn.tensor == LLM_TENSOR_FFN_GATE_UP_EXPS)) {
++        flags |= TENSOR_NOT_REQUIRED | TENSOR_SKIP;
++    }
++
+     const buft_list_t * buft_list_layer = nullptr;
+     if (tn.bid != -1) {
+         // blocks that are not model layers (e.g. the blocks of a head) go with the output
+diff --git a/src/llama-model.h b/src/llama-model.h
+index ec15ae7..08b2401 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -1030,6 +1030,9 @@ struct llama_model {
+     // statically allocated context for assigning
+     struct llama_meta_device_get_split_state_userdata get_split_state_ud;
+ 
++    // optional BiSPEC + MissStop + BitAudit + routing tracer state (null unless BISPEC_CABP or BISPEC_TRACE_OUT is set)
++    std::shared_ptr<struct bispec_model_state> bispec_state;
++
+     int64_t t_load_us  = 0;
+     int64_t t_start_us = 0;
+ 
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 02467d7..ba8b8bf 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -377,6 +377,7 @@ struct server_slot {
+     llama_tokens spec_prompt;
+     std::vector<int32_t> spec_i_batch;
+     common_prompt_checkpoint spec_ckpt;
++    common_prompt_checkpoint bispec_m1_ckpt;
+     bool spec_is_replay = false;
+     std::mt19937 spec_synth_rng;
+ 
+@@ -547,6 +548,7 @@ struct server_slot {
+             spec_i_batch.clear();
+             spec_ckpt.clear();
+         }
++        bispec_m1_ckpt.clear();
+         generated_tokens.clear();
+         generated_token_probs.clear();
+         json_schema = json();
+@@ -1652,6 +1654,9 @@ private:
+         }
+ 
+         if (spec) {
++            if (llama_bispec_is_enabled(model_tgt)) {
++                common_speculative_set_bispec_target(spec.get(), model_tgt);
++            }
+             SRV_TRC("%s", "speculative decoding context initialized\n");
+         } else {
+             spec_init.reset();
+@@ -5090,6 +5095,7 @@ private:
+             victim->spec_ckpt.clear();
+             victim->spec_is_replay = false;
+         }
++        victim->bispec_m1_ckpt.clear();
+ 
+         if (victim->state != SLOT_STATE_PREEMPTED) {
+             victim->preempt_tokens = victim->prompt.tokens.get_text_tokens();
+@@ -5142,6 +5148,56 @@ private:
+             has_output |= batch.tokens[i].output;
+         }
+ 
++        // BiSPEC: attach survival probabilities & Stage-1 depths for speculative verify batches
++        if (llama_bispec_is_enabled(model_tgt) && spec) {
++            const server_slot * spec_sl = nullptr;
++            int n_spec_active = 0;
++            for (const auto & sl : slots) {
++                if (sl.state == SLOT_STATE_GENERATING && sl.can_speculate() &&
++                        !sl.spec_draft.empty() && !sl.spec_i_batch.empty()) {
++                    spec_sl = &sl;
++                    n_spec_active++;
++                }
++            }
++            if (n_spec_active == 1 && spec_sl != nullptr &&
++                    batch.view.size() == static_cast<int32_t>(spec_sl->spec_draft.size()) + 1) {
++                const int32_t M_tgt = batch.view.size();
++                const auto & dft_confs = common_speculative_get_last_confs(spec.get(), spec_sl->id);
++                std::vector<float> surv(static_cast<size_t>(M_tgt), 1.0f);
++                for (int32_t j = 1; j < M_tgt; ++j) {
++                    float c = 0.7f;
++                    if (static_cast<size_t>(j - 1) < spec_sl->spec_draft_q.size() && !spec_sl->spec_draft_q[j - 1].empty()) {
++                        c = spec_sl->spec_draft_q[j - 1][0].p;
++                    } else if (static_cast<size_t>(j - 1) < dft_confs.size()) {
++                        c = dft_confs[static_cast<size_t>(j - 1)];
++                    }
++                    surv[j] = surv[j - 1] * c;
++                }
++                llama_bispec_set_survival(model_tgt, surv.data(), M_tgt);
++                if (llama_bispec_get_mode(model_tgt) == 4 /* bispec2 */ && M_tgt >= 3 && !spec_sl->use_spec_rejection()) {
++                    std::vector<uint8_t> d2(static_cast<size_t>(M_tgt), 2u);
++                    d2[0] = 4u;
++                    llama_bispec_set_token_depths(model_tgt, d2.data(), M_tgt);
++                }
++            }
++        }
++
++        // BiSPEC: save partial (recurrent-only) state before single-token M=1 decode in BitAudit mode
++        if (llama_bispec_is_enabled(model_tgt) && llama_bispec_get_mode(model_tgt) == 3 /* bitaudit */ &&
++                batch.view.size() == 1 && batch.tokens[off].token != LLAMA_TOKEN_NULL) {
++            for (auto & sl : slots) {
++                if (sl.state == SLOT_STATE_GENERATING && sl.i_batch == off &&
++                        !sl.spec_is_replay && sl.spec_draft.empty()) {
++                    sl.bispec_m1_ckpt.update_pos(
++                        sl.prompt.n_tokens(),
++                        llama_memory_seq_pos_min(llama_get_memory(ctx_tgt), sl.id),
++                        llama_memory_seq_pos_max(llama_get_memory(ctx_tgt), sl.id));
++                    sl.bispec_m1_ckpt.update_tgt(ctx_tgt, sl.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
++                    break;
++                }
++            }
++        }
++
+         // yield to the queue, so we can still handle metrics tasks while decoding
+         // note: the sync is done here too, so that the wait is also covered by the yield
+         int ret = 0;
+@@ -5296,6 +5352,8 @@ private:
+                 return;
+             }
+ 
++            const bool was_generating = (slot.state == SLOT_STATE_GENERATING);
++
+             if (slot.state == SLOT_STATE_DONE_PROMPT) {
+                 if (slot.task->type == SERVER_TASK_TYPE_EMBEDDING) {
+                     // prompt evaluated for embedding
+@@ -5337,6 +5395,20 @@ private:
+ 
+             // shifted according to the current sub-batch
+             const int tok_idx = slot.i_batch - off;
++            const int abs_idx = slot.i_batch;
++
++            const bool do_m1_bitaudit =
++                was_generating &&
++                llama_bispec_is_enabled(model_tgt) &&
++                llama_bispec_get_mode(model_tgt) == 3 /* bitaudit */ &&
++                !slot.spec_is_replay &&
++                batch.view.size() == 1 &&
++                batch.tokens[abs_idx].token != LLAMA_TOKEN_NULL;
++
++            common_sampler_ptr m1_smpl_save;
++            if (do_m1_bitaudit) {
++                m1_smpl_save.reset(common_sampler_clone(slot.smpl.get()));
++            }
+ 
+             llama_token id;
+             {
+@@ -5344,6 +5416,49 @@ private:
+                 id = common_sampler_sample(slot.smpl.get(), slot.ctx_tgt, tok_idx);
+             }
+ 
++            if (do_m1_bitaudit) {
++                const float margin_thr = llama_bispec_get_audit_margin(model_tgt);
++                float margin_m1 = 1e9f;
++                const float * logits_m1 = llama_get_logits_ith(slot.ctx_tgt, tok_idx);
++                if (logits_m1) {
++                    const int32_t nv = llama_vocab_n_tokens(llama_model_get_vocab(model_tgt));
++                    float t1 = -1e30f, t2 = -1e30f;
++                    for (int32_t v = 0; v < nv; ++v) {
++                        const float x = logits_m1[v];
++                        if (x > t1) { t2 = t1; t1 = x; }
++                        else if (x > t2) { t2 = x; }
++                    }
++                    margin_m1 = t1 - t2;
++                }
++                bool rolled_back = false;
++                if (llama_bispec_get_token_min_depth(model_tgt, tok_idx) < 4u && margin_m1 < margin_thr) {
++                    const llama_pos tok_pos = batch.tokens[abs_idx].pos[0];
++                    const llama_token tok_in = batch.tokens[abs_idx].token;
++                    bool rb_ok = false;
++                    if (llama_memory_seq_rm(llama_get_memory(slot.ctx_tgt), slot.id, tok_pos, -1)) {
++                        common_batch ab(slot.ctx_tgt);
++                        ab.add(tok_in, tok_pos, slot.id, true);
++                        llama_bispec_force_exact_next(model_tgt, true);
++                        rb_ok = (llama_process(slot.ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, ab.get()) == 0);
++                    } else if (!slot.bispec_m1_ckpt.empty() && slot.bispec_m1_ckpt.pos_max == tok_pos - 1 &&
++                               slot.bispec_m1_ckpt.load_tgt(slot.ctx_tgt, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY)) {
++                        llama_memory_seq_rm(llama_get_memory(slot.ctx_tgt), slot.id, tok_pos, -1);
++                        common_batch ab(slot.ctx_tgt);
++                        ab.add(tok_in, tok_pos, slot.id, true);
++                        llama_bispec_force_exact_next(model_tgt, true);
++                        rb_ok = (llama_process(slot.ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, ab.get()) == 0);
++                    }
++                    if (rb_ok) {
++                        llama_synchronize(slot.ctx_tgt);
++                        common_sampler_copy(m1_smpl_save.get(), slot.smpl.get());
++                        id = common_sampler_sample(slot.smpl.get(), slot.ctx_tgt, -1);
++                        rolled_back = true;
++                    }
++                }
++                llama_bispec_record_audit(model_tgt, rolled_back);
++                slot.bispec_m1_ckpt.pos_max = -1; // invalidate while keeping buffer capacity warm
++            }
++
+             slot.i_batch = -1;
+ 
+             common_sampler_accept(slot.smpl.get(), id, true);
+@@ -5422,6 +5537,124 @@ private:
+                     accepted = common_sampler_sample_and_accept_n(slot.smpl.get(), slot.ctx_tgt, spec_i_batch, slot.spec_draft);
+                 }
+ 
++                // BiSPEC2 Stage 2 & BitAudit exactness audit (no-ops when BISPEC_CABP is unset)
++                if (llama_bispec_is_enabled(model_tgt) && !slot.spec_is_replay && !use_rejection && synth_probs.empty()) {
++                    const int32_t bmode = llama_bispec_get_mode(model_tgt);
++                    auto srv_logit_margin = [](struct llama_context * c, int32_t idx) -> float {
++                        const float * logits = llama_get_logits_ith(c, idx);
++                        if (!logits) return 1e9f;
++                        const int32_t nv = llama_vocab_n_tokens(llama_model_get_vocab(llama_get_model(c)));
++                        float t1 = -1e30f, t2 = -1e30f;
++                        for (int32_t v = 0; v < nv; ++v) {
++                            const float x = logits[v];
++                            if (x > t1) { t2 = t1; t1 = x; }
++                            else if (x > t2) { t2 = x; }
++                        }
++                        return t1 - t2;
++                    };
++
++                    if (bmode == 4 /* bispec2 */ && n_draft >= 2) {
++                        const size_t k_s1 = accepted.size() - 1;
++                        if (k_s1 == 0) {
++                            // t_0 (exact b=4) already rejected draft[0]: zero Stage-2 suffix I/O!
++                            llama_bispec_record_bispec2(model_tgt, false, static_cast<int32_t>(n_draft));
++                        } else {
++                            const size_t n_reverify = std::min(k_s1, n_draft);
++                            const int32_t saved_tail = static_cast<int32_t>(n_draft - n_reverify);
++                            const llama_pos pos_t0 = slot.spec_ckpt.pos_max + 1;
++                            const llama_pos pos_t1 = pos_t0 + 1;
++                            bool rb_ok = false;
++                            bool replay_full = false;
++                            if (llama_memory_seq_rm(llama_get_memory(slot.ctx_tgt), slot.id, pos_t1, -1)) {
++                                common_batch s2(slot.ctx_tgt);
++                                for (size_t j = 0; j < n_reverify; ++j) {
++                                    s2.add(slot.spec_draft[j], pos_t1 + static_cast<llama_pos>(j), slot.id, true);
++                                }
++                                llama_bispec_force_exact_next(model_tgt, true);
++                                rb_ok = (llama_process(slot.ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, s2.get()) == 0);
++                            } else if (!slot.spec_ckpt.empty() && slot.spec_ckpt.pos_max == pos_t0 - 1 &&
++                                       slot.spec_ckpt.load_tgt(slot.ctx_tgt, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY)) {
++                                llama_memory_seq_rm(llama_get_memory(slot.ctx_tgt), slot.id, pos_t0, -1);
++                                common_batch s2(slot.ctx_tgt);
++                                s2.add(slot.sampled, pos_t0, slot.id, true);
++                                for (size_t j = 0; j < n_reverify; ++j) {
++                                    s2.add(slot.spec_draft[j], pos_t1 + static_cast<llama_pos>(j), slot.id, true);
++                                }
++                                llama_bispec_force_exact_next(model_tgt, true);
++                                rb_ok = (llama_process(slot.ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, s2.get()) == 0);
++                                replay_full = rb_ok;
++                            }
++                            if (rb_ok) {
++                                llama_synchronize(slot.ctx_tgt);
++                                common_sampler_copy(smpl_save.get(), slot.smpl.get());
++                                if (replay_full) {
++                                    std::vector<int32_t> s2_idx(1 + n_reverify);
++                                    for (size_t j = 0; j <= n_reverify; ++j) s2_idx[j] = static_cast<int32_t>(j);
++                                    std::vector<llama_token> s2_draft(slot.spec_draft.begin(), slot.spec_draft.begin() + n_reverify);
++                                    accepted = common_sampler_sample_and_accept_n(slot.smpl.get(), slot.ctx_tgt, s2_idx, s2_draft);
++                                } else {
++                                    const llama_token tok0 = accepted[0];
++                                    common_sampler_accept(slot.smpl.get(), tok0, true);
++                                    std::vector<int32_t> s2_idx(n_reverify);
++                                    for (size_t j = 0; j < n_reverify; ++j) s2_idx[j] = static_cast<int32_t>(j);
++                                    std::vector<llama_token> s2_draft(slot.spec_draft.begin() + 1, slot.spec_draft.begin() + n_reverify);
++                                    std::vector<llama_token> tail_acc = common_sampler_sample_and_accept_n(slot.smpl.get(), slot.ctx_tgt, s2_idx, s2_draft);
++                                    accepted.clear();
++                                    accepted.push_back(tok0);
++                                    accepted.insert(accepted.end(), tail_acc.begin(), tail_acc.end());
++                                }
++                                llama_bispec_record_bispec2(model_tgt, true, saved_tail);
++                            } else {
++                                llama_bispec_record_bispec2(model_tgt, false, 0);
++                            }
++                        }
++                    } else if (bmode == 3 /* bitaudit */) {
++                        const float margin_thr = llama_bispec_get_audit_margin(model_tgt);
++                        for (size_t j = 0; j < accepted.size() && j < spec_i_batch.size(); ++j) {
++                            const int32_t idx = spec_i_batch[j];
++                            if (llama_bispec_get_token_min_depth(model_tgt, idx) < 4u &&
++                                srv_logit_margin(slot.ctx_tgt, idx) < margin_thr) {
++                                const llama_pos pos_t0 = slot.spec_ckpt.pos_max + 1;
++                                const llama_pos tok_pos = pos_t0 + static_cast<llama_pos>(j);
++                                const llama_token tok_in = (j == 0) ? slot.sampled : slot.spec_draft[j - 1];
++                                bool rb_ok = false;
++                                if (llama_memory_seq_rm(llama_get_memory(slot.ctx_tgt), slot.id, tok_pos, -1)) {
++                                    common_batch ab(slot.ctx_tgt);
++                                    ab.add(tok_in, tok_pos, slot.id, true);
++                                    llama_bispec_force_exact_next(model_tgt, true);
++                                    rb_ok = (llama_process(slot.ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, ab.get()) == 0);
++                                } else if (!slot.spec_ckpt.empty() && slot.spec_ckpt.pos_max == pos_t0 - 1 &&
++                                           slot.spec_ckpt.load_tgt(slot.ctx_tgt, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY)) {
++                                    llama_memory_seq_rm(llama_get_memory(slot.ctx_tgt), slot.id, pos_t0, -1);
++                                    common_batch ab(slot.ctx_tgt);
++                                    ab.add(slot.sampled, pos_t0, slot.id, j == 0);
++                                    for (size_t k = 0; k < j; ++k) {
++                                        ab.add(slot.spec_draft[k], pos_t0 + 1 + static_cast<llama_pos>(k), slot.id, k + 1 == j);
++                                    }
++                                    llama_bispec_force_exact_next(model_tgt, true);
++                                    rb_ok = (llama_process(slot.ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, ab.get()) == 0);
++                                }
++                                if (rb_ok) {
++                                    llama_synchronize(slot.ctx_tgt);
++                                    common_sampler_copy(smpl_save.get(), slot.smpl.get());
++                                    for (size_t k = 0; k < j; ++k) {
++                                        common_sampler_accept(slot.smpl.get(), accepted[k], true);
++                                    }
++                                    const llama_token exact_tok = common_sampler_sample(slot.smpl.get(), slot.ctx_tgt, -1);
++                                    common_sampler_accept(slot.smpl.get(), exact_tok, true);
++                                    accepted[j] = exact_tok;
++                                    accepted.resize(j + 1);
++                                    llama_bispec_record_audit(model_tgt, true);
++                                    break;
++                                }
++                                llama_bispec_record_audit(model_tgt, false);
++                            } else {
++                                llama_bispec_record_audit(model_tgt, false);
++                            }
++                        }
++                    }
++                }
++
+                 GGML_ASSERT(accepted.size() >= 1);
+ 
+                 const uint32_t n_rollback = slot.spec_draft.size() + 1 - accepted.size();

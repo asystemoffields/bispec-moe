@@ -1,0 +1,31 @@
+# Multi-GB model weights, CABP expert archives, and downloaded datasets
+models/
+data/
+*.gguf
+*.cabp
+
+# Upstream llama.cpp checkout and build tree (reconstructed via scripts/build_all.sh + patches/)
+llama.cpp/
+
+# Compiled binaries, objects, and shared/static libraries
+*.o
+*.a
+*.so
+*.so.*
+src/bispec/test_bispec_core
+src/tools/cabp_convert
+src/tools/quantize_mtp_exps
+bench/gen_synth_qwen3moe
+bench/test_e2e_bispec
+
+# Large binary traces & verbose runtime logs (keep cliques_qwen3next.bin & JSON proof telemetry)
+results/trace_*.bin
+results/**/*.log
+results/**/*.tmp
+
+# Python caches & editor/OS artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+*.swp

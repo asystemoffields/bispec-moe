@@ -1,0 +1,289 @@
+{
+  "boot_s": 6.042,
+  "health": {
+    "status": 200,
+    "body": {
+      "status": "ok"
+    }
+  },
+  "endpoints": {
+    "v1_models": {
+      "status": 200,
+      "elapsed_s": 0.0011,
+      "body_bytes": 905,
+      "data": {
+        "models": [
+          {
+            "name": "/home/antigravity/bispec-moe/models/qwen3-next-80b-trunk-mtp-q2k.gguf",
+            "model": "/home/antigravity/bispec-moe/models/qwen3-next-80b-trunk-mtp-q2k.gguf",
+            "modified_at": "",
+            "size": "",
+            "digest": "",
+            "type": "model",
+            "description": "",
+            "tags": [
+              ""
+            ],
+            "capabilities": [
+              "completion"
+            ],
+            "parameters": "",
+            "details": {
+              "parent_model": "",
+              "format": "gguf",
+              "family": "",
+              "families": [
+                ""
+              ],
+              "parameter_size": "",
+              "quantization_level": ""
+            }
+          }
+        ],
+        "object": "list",
+        "data": [
+          {
+            "id": "/home/antigravity/bispec-moe/models/qwen3-next-80b-trunk-mtp-q2k.gguf",
+            "aliases": [
+              "/home/antigravity/bispec-moe/models/qwen3-next-80b-trunk-mtp-q2k.gguf"
+            ],
+            "tags": [],
+            "object": "model",
+            "architecture": {
+              "input_modalities": [
+                "text"
+              ],
+              "output_modalities": [
+                "text"
+              ]
+            },
+            "created": 1798680422,
+            "owned_by": "llamacpp",
+            "meta": {
+              "vocab_type": 2,
+              "n_vocab": 151936,
+              "n_ctx": 2048,
+              "n_ctx_train": 262144,
+              "n_embd": 2048,
+              "n_params": 4015451392,
+              "size": 2151664640,
+              "ftype": "Q4_K - Medium"
+            }
+          }
+        ]
+      }
+    },
+    "metrics": {
+      "status": 200,
+      "elapsed_s": 0.0014,
+      "body_bytes": 5019,
+      "metric_sample_count": 29,
+      "sample_lines": [
+        "llamacpp:prompt_tokens_total 0",
+        "llamacpp:prompt_tokens_cached_total 0",
+        "llamacpp:prompt_seconds_total 0",
+        "llamacpp:tokens_predicted_total 0",
+        "llamacpp:tokens_predicted_seconds_total 0",
+        "llamacpp:n_decode_total 0",
+        "llamacpp:n_tokens_max 0",
+        "llamacpp:kv_preemptions_total 0",
+        "llamacpp:kv_preempted_tokens_total 0",
+        "llamacpp:spec_decode_num_draft_tokens_total 0",
+        "llamacpp:spec_decode_num_accepted_tokens_total 0",
+        "llamacpp:spec_decode_num_drafts_total 0",
+        "llamacpp:prompt_cache_disk_saves_total 0",
+        "llamacpp:prompt_cache_disk_save_bytes_total 0",
+        "llamacpp:prompt_cache_disk_save_seconds_total 0"
+      ]
+    },
+    "metrics_after": {
+      "status": 200,
+      "body_bytes": 5584,
+      "llamacpp_lines": [
+        "llamacpp:prompt_tokens_total 108",
+        "llamacpp:prompt_tokens_cached_total 125",
+        "llamacpp:prompt_seconds_total 28.6759",
+        "llamacpp:tokens_predicted_total 288",
+        "llamacpp:tokens_predicted_seconds_total 63.2052",
+        "llamacpp:n_decode_total 76",
+        "llamacpp:n_tokens_max 249",
+        "llamacpp:kv_preemptions_total 0",
+        "llamacpp:kv_preempted_tokens_total 0",
+        "llamacpp:spec_decode_num_draft_tokens_total 281",
+        "llamacpp:spec_decode_num_accepted_tokens_total 216",
+        "llamacpp:spec_decode_num_drafts_total 68",
+        "llamacpp:prompt_cache_disk_saves_total 0",
+        "llamacpp:prompt_cache_disk_save_bytes_total 0",
+        "llamacpp:prompt_cache_disk_save_seconds_total 0",
+        "llamacpp:prompt_cache_disk_loads_total 0",
+        "llamacpp:prompt_cache_disk_load_bytes_total 0",
+        "llamacpp:prompt_cache_disk_load_seconds_total 0",
+        "llamacpp:prompt_cache_disk_evictions_total 0",
+        "llamacpp:prompt_tokens_seconds 3.76623",
+        "llamacpp:predicted_tokens_seconds 4.50912",
+        "llamacpp:requests_processing 0",
+        "llamacpp:requests_deferred 0",
+        "llamacpp:n_busy_slots_per_decode 1",
+        "llamacpp:prompt_cache_disk_files 0",
+        "llamacpp:prompt_cache_disk_bytes 0",
+        "llamacpp:prompt_cache_disk_skips_total{reason=\"lora\"} 0",
+        "llamacpp:prompt_cache_disk_skips_total{reason=\"min_tokens\"} 0",
+        "llamacpp:prompt_cache_disk_skips_total{reason=\"quota\"} 0",
+        "llamacpp:spec_decode_num_accepted_tokens_per_pos_total{position=\"0\"} 65",
+        "llamacpp:spec_decode_num_accepted_tokens_per_pos_total{position=\"1\"} 56",
+        "llamacpp:spec_decode_num_accepted_tokens_per_pos_total{position=\"2\"} 44",
+        "llamacpp:spec_decode_num_accepted_tokens_per_pos_total{position=\"3\"} 32",
+        "llamacpp:spec_decode_num_accepted_tokens_per_pos_total{position=\"4\"} 19"
+      ]
+    }
+  },
+  "turns": [
+    {
+      "name": "turn1_coding",
+      "http_status": 200,
+      "finish_reason": "length",
+      "sse_chunks": 99,
+      "wall_s": 37.948,
+      "ttft_s": 17.909,
+      "decode_s": 20.039,
+      "prompt_tokens": 30,
+      "completion_tokens": 96,
+      "client_decode_tps": 4.741,
+      "client_e2e_tps": 2.53,
+      "server_pp_tps": 1.675,
+      "server_tg_tps": 4.741,
+      "draft_n": 100,
+      "draft_n_accepted": 67,
+      "usage": {
+        "completion_tokens": 96,
+        "prompt_tokens": 30,
+        "total_tokens": 126,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 30,
+        "prompt_ms": 17906.442,
+        "prompt_per_token_ms": 596.8814,
+        "prompt_per_second": 1.6753747059298547,
+        "predicted_n": 96,
+        "predicted_ms": 20038.543,
+        "predicted_per_token_ms": 210.93203157894737,
+        "predicted_per_second": 4.7408636446272565,
+        "draft_n": 100,
+        "draft_n_accepted": 67
+      },
+      "messages_sent": [
+        {
+          "role": "user",
+          "content": "Write a Python function is_balanced(s: str) -> bool checking balanced parentheses, brackets, and braces."
+        }
+      ],
+      "assistant_content": "```python\ndef is_balanced(s: str) -> bool:\n    \"\"\"\n    Check if the string has balanced parentheses, brackets, and braces.\n    \n    Args:\n        s (str): Input string containing parentheses, brackets, and braces\n        \n    Returns:\n        bool: True if all parentheses, brackets, and braces are balanced, False otherwise\n    \"\"\"\n    stack = []\n    \n    # Define matching pairs\n    opening = {'(', '[', '{'}\n    closing = {",
+      "reasoning_content": null
+    },
+    {
+      "name": "turn2_followup",
+      "http_status": 200,
+      "finish_reason": "length",
+      "sse_chunks": 99,
+      "wall_s": 32.445,
+      "ttft_s": 6.226,
+      "decode_s": 26.22,
+      "prompt_tokens": 154,
+      "completion_tokens": 96,
+      "client_decode_tps": 3.623,
+      "client_e2e_tps": 2.959,
+      "server_pp_tps": 4.66,
+      "server_tg_tps": 3.623,
+      "draft_n": 85,
+      "draft_n_accepted": 75,
+      "usage": {
+        "completion_tokens": 96,
+        "prompt_tokens": 154,
+        "total_tokens": 250,
+        "prompt_tokens_details": {
+          "cached_tokens": 125
+        }
+      },
+      "timings": {
+        "cache_n": 125,
+        "prompt_n": 29,
+        "prompt_ms": 6222.681,
+        "prompt_per_token_ms": 214.57520689655172,
+        "prompt_per_second": 4.66037066659853,
+        "predicted_n": 96,
+        "predicted_ms": 26219.228,
+        "predicted_per_token_ms": 275.99187368421053,
+        "predicted_per_second": 3.6232950871017255,
+        "draft_n": 85,
+        "draft_n_accepted": 75
+      },
+      "messages_sent": [
+        {
+          "role": "user",
+          "content": "Write a Python function is_balanced(s: str) -> bool checking balanced parentheses, brackets, and braces."
+        },
+        {
+          "role": "assistant",
+          "content": "```python\ndef is_balanced(s: str) -> bool:\n    \"\"\"\n    Check if the string has balanced parentheses, brackets, and braces.\n    \n    Args:\n        s (str): Input string containing parentheses, brackets, and braces\n        \n    Returns:\n        bool: True if all parentheses, brackets, and braces are balanced, False otherwise\n    \"\"\"\n    stack = []\n    \n    # Define matching pairs\n    opening = {'(', '[', '{'}\n    closing = {"
+        },
+        {
+          "role": "user",
+          "content": "Now extend is_balanced to ignore characters inside single-quoted or double-quoted strings."
+        }
+      ],
+      "assistant_content": "Here's the extended version of `is_balanced` that ignores characters inside single-quoted or double-quoted strings:\n\n```python\ndef is_balanced(s: str) -> bool:\n    \"\"\"\n    Check if the string has balanced parentheses, brackets, and braces,\n    ignoring characters inside single-quoted or double-quoted strings.\n    \n    Args:\n        s (str): Input string containing parentheses, brackets, braces, and quotes\n        \n    Returns:\n        bool: True if",
+      "reasoning_content": null
+    },
+    {
+      "name": "turn3_math",
+      "http_status": 200,
+      "finish_reason": "length",
+      "sse_chunks": 99,
+      "wall_s": 21.926,
+      "ttft_s": 4.978,
+      "decode_s": 16.948,
+      "prompt_tokens": 49,
+      "completion_tokens": 96,
+      "client_decode_tps": 5.605,
+      "client_e2e_tps": 4.378,
+      "server_pp_tps": 9.846,
+      "server_tg_tps": 5.606,
+      "draft_n": 96,
+      "draft_n_accepted": 74,
+      "usage": {
+        "completion_tokens": 96,
+        "prompt_tokens": 49,
+        "total_tokens": 145,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 49,
+        "prompt_ms": 4976.397,
+        "prompt_per_token_ms": 101.5591224489796,
+        "prompt_per_second": 9.846481299623001,
+        "predicted_n": 96,
+        "predicted_ms": 16947.419,
+        "predicted_per_token_ms": 178.39388421052632,
+        "predicted_per_second": 5.605573332434868,
+        "draft_n": 96,
+        "draft_n_accepted": 74
+      },
+      "messages_sent": [
+        {
+          "role": "user",
+          "content": "A train travels 180 km in 2.5 hours, then 140 km in 1.5 hours. What is its average speed for the entire trip in km/h?"
+        }
+      ],
+      "assistant_content": "To find the **average speed** for the entire trip, we use the formula:\n\n$$\n\\text{Average Speed} = \\frac{\\text{Total Distance}}{\\text{Total Time}}\n$$\n\n### Step 1: Find the total distance\nThe train travels:\n- 180 km in the first part\n- 140 km in the second part\n\n$$\n\\text{Total Distance} = 180 + 140",
+      "reasoning_content": null
+    }
+  ],
+  "run_capped_exit_code": 0
+}

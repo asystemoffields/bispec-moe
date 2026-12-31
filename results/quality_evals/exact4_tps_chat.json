@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "timestamp_utc": "2026-12-31T00:51:28Z",
+  "backend": {
+    "server_url": "http://127.0.0.1:18095",
+    "binary": null,
+    "model": null,
+    "api_mode": "auto"
+  },
+  "params": {
+    "task": "tps",
+    "n": null,
+    "max_tokens": 128,
+    "temp": 0.0,
+    "seed": 42
+  },
+  "results": {
+    "tps": {
+      "summary": {
+        "task": "tps",
+        "domains": 4,
+        "avg_ttft_ms": 21469.25,
+        "avg_steady_tps": 4.78,
+        "avg_overall_tps": 2.71,
+        "p50_tpot_ms": 0.12,
+        "p99_tpot_ms": 1390.14
+      },
+      "domains": [
+        {
+          "domain": "prose",
+          "label": "Prose / Essay",
+          "avg_ttft_ms": 16721.44,
+          "avg_steady_tps": 4.15,
+          "avg_overall_tps": 2.7,
+          "p50_tpot_ms": 0.25,
+          "p99_tpot_ms": 1194.34,
+          "runs": [
+            {
+              "repeat": 0,
+              "prompt_tokens": 96,
+              "gen_tokens": 128,
+              "ttft_ms": 16721.44,
+              "elapsed_ms": 47341.08,
+              "overall_tps": 2.7,
+              "steady_tps": 4.15,
+              "p50_tpot_ms": 0.25,
+              "p99_tpot_ms": 1194.34,
+              "draft_n": 161,
+              "draft_n_accepted": 71,
+              "draft_accept_pct": 44.1
+            }
+          ]
+        },
+        {
+          "domain": "coding",
+          "label": "Python Coding",
+          "avg_ttft_ms": 9080.79,
+          "avg_steady_tps": 4.4,
+          "avg_overall_tps": 3.38,
+          "p50_tpot_ms": 0.12,
+          "p99_tpot_ms": 1429.86,
+          "runs": [
+            {
+              "repeat": 0,
+              "prompt_tokens": 82,
+              "gen_tokens": 128,
+              "ttft_ms": 9080.79,
+              "elapsed_ms": 37912.34,
+              "overall_tps": 3.38,
+              "steady_tps": 4.4,
+              "p50_tpot_ms": 0.12,
+              "p99_tpot_ms": 1429.86,
+              "draft_n": 143,
+              "draft_n_accepted": 91,
+              "draft_accept_pct": 63.64
+            }
+          ]
+        },
+        {
+          "domain": "math",
+          "label": "Technical Math / Reasoning",
+          "avg_ttft_ms": 23902.3,
+          "avg_steady_tps": 4.99,
+          "avg_overall_tps": 2.59,
+          "p50_tpot_ms": 0.11,
+          "p99_tpot_ms": 1289.45,
+          "runs": [
+            {
+              "repeat": 0,
+              "prompt_tokens": 213,
+              "gen_tokens": 128,
+              "ttft_ms": 23902.3,
+              "elapsed_ms": 49357.84,
+              "overall_tps": 2.59,
+              "steady_tps": 4.99,
+              "p50_tpot_ms": 0.11,
+              "p99_tpot_ms": 1289.45,
+              "draft_n": 125,
+              "draft_n_accepted": 94,
+              "draft_accept_pct": 75.2
+            }
+          ]
+        },
+        {
+          "domain": "code_edit",
+          "label": "Code-Editing / Structured Context",
+          "avg_ttft_ms": 36172.46,
+          "avg_steady_tps": 5.56,
+          "avg_overall_tps": 2.17,
+          "p50_tpot_ms": 0.07,
+          "p99_tpot_ms": 1130.59,
+          "runs": [
+            {
+              "repeat": 0,
+              "prompt_tokens": 581,
+              "gen_tokens": 128,
+              "ttft_ms": 36172.46,
+              "elapsed_ms": 59008.46,
+              "overall_tps": 2.17,
+              "steady_tps": 5.56,
+              "p50_tpot_ms": 0.07,
+              "p99_tpot_ms": 1130.59,
+              "draft_n": 115,
+              "draft_n_accepted": 101,
+              "draft_accept_pct": 87.83
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

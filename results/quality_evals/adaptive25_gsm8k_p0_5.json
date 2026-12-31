@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "timestamp_utc": "2026-12-31T01:10:17Z",
+  "backend": {
+    "server_url": "http://127.0.0.1:18095",
+    "binary": null,
+    "model": null,
+    "api_mode": "auto"
+  },
+  "params": {
+    "task": "gsm8k",
+    "n": 5,
+    "max_tokens": 550,
+    "temp": 0.0,
+    "seed": 42
+  },
+  "results": {
+    "gsm8k": {
+      "summary": {
+        "task": "gsm8k",
+        "n": 5,
+        "correct": 5,
+        "accuracy_pct": 100.0,
+        "avg_tps": 5.18,
+        "avg_ttft_ms": 12001.62,
+        "p50_ttft_ms": 8460.5,
+        "p99_ttft_ms": 27919.08
+      },
+      "problems": [
+        {
+          "idx": 0,
+          "gt": "18",
+          "pred": "18",
+          "correct": true,
+          "prompt_tokens": 123,
+          "gen_tokens": 232,
+          "ttft_ms": 28622.7,
+          "elapsed_ms": 70349.8,
+          "overall_tps": 3.3,
+          "steady_tps": 5.54,
+          "question": "Janet\u2019s ducks lay 16 eggs per day. She eats three for breakfast every morning and bakes muffins for her friends every day with four. She sells the remainder at the farmers' market daily for $2 per fresh duck egg. How much in dollars does she make every day at the farmers' market?",
+          "output": "Let's break this down step by step.\n\n1. **Total eggs laid per day**:  \n   Janet\u2019s ducks lay **16 eggs per day**.\n\n2. **Eggs used for breakfast**:  \n   She eats **3 eggs** for breakfast every morning.\n\n3. **Eggs used for baking muffins**:  \n   She uses **4 eggs** for baking muffins every day.\n\n4. **Total eggs used (breakfast + muffins)**:  \n   $ 3 + 4 = 7 $ eggs used per day.\n\n5. **Eggs remaining for sale**:  \n   $ 16 - 7 = 9 $ eggs left to sell at the farmers' market.\n\n6. **Price per egg at the market**:  \n   She sells each egg for **$2**.\n\n7. **Daily earnings from the farmers' market**:  \n   $ 9 \\text{ eggs} \\times 2 \\text{ dollars per egg} = 18 \\text{ dollars} $\n\nSo, Janet makes **$18** every day at the farmers' market.\n\n#### 18"
+        },
+        {
+          "idx": 1,
+          "gt": "3",
+          "pred": "3",
+          "correct": true,
+          "prompt_tokens": 85,
+          "gen_tokens": 109,
+          "ttft_ms": 8460.5,
+          "elapsed_ms": 32375.21,
+          "overall_tps": 3.37,
+          "steady_tps": 4.52,
+          "question": "A robe takes 2 bolts of blue fiber and half that much white fiber.  How many bolts in total does it take?",
+          "output": "We are told that a robe takes:\n\n- 2 bolts of blue fiber  \n- Half that much white fiber  \n\nFirst, determine how much white fiber is needed.  \n\u201cHalf that much\u201d refers to half of the amount of blue fiber.  \nBlue fiber = 2 bolts  \nSo, white fiber = half of 2 = 1 bolt  \n\nNow, add the total bolts:  \nBlue fiber: 2 bolts  \nWhite fiber: 1 bolt  \nTotal = 2 + 1 = 3 bolts  \n\n#### 3"
+        },
+        {
+          "idx": 2,
+          "gt": "70000",
+          "pred": "70000",
+          "correct": true,
+          "prompt_tokens": 116,
+          "gen_tokens": 550,
+          "ttft_ms": 7061.88,
+          "elapsed_ms": 115825.07,
+          "overall_tps": 4.75,
+          "steady_tps": 5.05,
+          "question": "Josh decides to try flipping a house.  He buys a house for $80,000 and then puts in $50,000 in repairs.  This increased the value of the house by 150%.  How much profit did he make?",
+          "output": "Let's solve this step by step.\n\n### Step 1: Determine the original cost of the house\nJosh buys the house for **$80,000**.\n\n### Step 2: Add the cost of repairs\nHe spends **$50,000** on repairs.\n\nSo, his **total investment** is:\n$$\n80,000 + 50,000 = 130,000\n$$\n\n### Step 3: Determine the increased value of the house\nThe repairs **increased the value of the house by 150%**.\n\nImportant: We need to clarify \u2014 **150% increase** means the value becomes **100% + 150% = 250%** of the original value.\n\nBut **original value** of what? This is key.\n\nThe phrase \u201cthis increased the value of the house by 150%\u201d \u2014 does it mean 150% of the **purchase price**, or 150% of the **total investment**?\n\nIn real estate and typical usage, when someone says \u201crepairs increased the value by 150%\u201d, they usually mean **150% increase over the original purchase price**, not over the total cost.\n\nSo, we assume the **original value** of the house before repairs was **$80,000** (the purchase price), and the repairs caused the value to increase by **150% of $80,000**.\n\nSo, increase in value = 150% of 80,000:\n$$\n1.5 \\times 80,000 = 120,000\n$$\n\nSo, the **new value** of the house is:\n$$\n80,000 + 120,000 = 200,000\n$$\n\nAlternatively, 250% of 80,000:\n$$\n2.5 \\times 80,000 = 200,000\n$$\n\nSo, the house is now worth **$200,000**.\n\n### Step 4: Calculate profit\nJosh\u2019s total cost = $130,000  \nSelling price = $200,000\n\nProfit = Selling price - Total cost  \n$$\n200,000 - 130,000 = 70,000\n$$\n\n### \u2705 Final Answer:\n####"
+        },
+        {
+          "idx": 3,
+          "gt": "540",
+          "pred": "540",
+          "correct": true,
+          "prompt_tokens": 94,
+          "gen_tokens": 153,
+          "ttft_ms": 4830.76,
+          "elapsed_ms": 30398.22,
+          "overall_tps": 5.03,
+          "steady_tps": 5.95,
+          "question": "James decides to run 3 sprints 3 times a week.  He runs 60 meters each sprint.  How many total meters does he run a week?",
+          "output": "Let's break this down step by step:\n\n1. James runs **3 sprints** each time he trains.\n2. Each sprint is **60 meters**.\n   - So, in one training session, he runs:  \n     $ 3 \\text{ sprints} \\times 60 \\text{ meters} = 180 \\text{ meters} $\n3. He trains **3 times a week**.\n   - So, in a week, he runs:  \n     $ 180 \\text{ meters/session} \\times 3 \\text{ sessions} = 540 \\text{ meters} $\n\nTherefore, the total number of meters James runs in a week is:\n\n#### 540"
+        },
+        {
+          "idx": 4,
+          "gt": "20",
+          "pred": "20",
+          "correct": true,
+          "prompt_tokens": 170,
+          "gen_tokens": 187,
+          "ttft_ms": 11032.26,
+          "elapsed_ms": 49399.89,
+          "overall_tps": 3.79,
+          "steady_tps": 4.85,
+          "question": "Every day, Wendi feeds each of her chickens three cups of mixed chicken feed, containing seeds, mealworms and vegetables to help keep them healthy.  She gives the chickens their feed in three separate meals. In the morning, she gives her flock of chickens 15 cups of feed.  In the afternoon, she gives her chickens another 25 cups of feed.  How many cups of feed does she need to give her chickens in the final meal of the day if the size of Wendi's flock is 20 chickens?",
+          "output": "We are told that Wendi feeds each of her 20 chickens **3 cups** of mixed feed per day.\n\nSo, total daily feed required for all chickens:\n\n$$\n20 \\text{ chickens} \\times 3 \\text{ cups/chicken} = 60 \\text{ cups per day}\n$$\n\nShe gives feed in three meals:\n\n- Morning: 15 cups  \n- Afternoon: 25 cups  \n- Evening: ? cups (this is what we need to find)\n\nTotal feed given in morning and afternoon:\n\n$$\n15 + 25 = 40 \\text{ cups}\n$$\n\nSo, the remaining feed needed for the final meal is:\n\n$$\n60 - 40 = 20 \\text{ cups}\n$$\n\nTherefore, Wendi needs to give her chickens **20 cups** in the final meal.\n\n#### 20"
+        }
+      ]
+    }
+  }
+}

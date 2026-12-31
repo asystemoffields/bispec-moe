@@ -1,0 +1,12 @@
+{
+  "prompt_id": "math",
+  "exit_code": 0,
+  "encoded_tokens": 76,
+  "encoded_tps": 8.624,
+  "decoded_tokens": 128,
+  "decoded_tps": 3.78,
+  "draft_n_accepted": 0,
+  "n_drafted": 0,
+  "accept_pct": null,
+  "generated_text": " We are given:\n\n- Janet\u2019s ducks lay **16 eggs per day**.\n- She **eats 3 eggs** for breakfast.\n- She uses **4 eggs** to bake muffins.\n- She sells the **remaining eggs** at the farmers' market for **$2 per egg**.\n\n### Step 1: Total eggs used for personal consumption\nShe uses eggs for breakfast and baking:\n\n$$\n3 \\text{ (breakfast)} + 4 \\text{ (baking)} = 7 \\text{ eggs used}\n$$\n\n### Step 2: Eggs remaining for sale\nTotal eggs laid: "
+}

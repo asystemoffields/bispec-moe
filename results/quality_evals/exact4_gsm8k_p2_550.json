@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "timestamp_utc": "2026-12-31T00:49:12Z",
+  "backend": {
+    "server_url": "http://127.0.0.1:18095",
+    "binary": null,
+    "model": null,
+    "api_mode": "auto"
+  },
+  "params": {
+    "task": "gsm8k",
+    "n": 1,
+    "max_tokens": 550,
+    "temp": 0.0,
+    "seed": 42
+  },
+  "results": {
+    "gsm8k": {
+      "summary": {
+        "task": "gsm8k",
+        "n": 1,
+        "correct": 1,
+        "accuracy_pct": 100.0,
+        "avg_tps": 3.88,
+        "avg_ttft_ms": 9651.2,
+        "p50_ttft_ms": 9651.2,
+        "p99_ttft_ms": 9651.2
+      },
+      "problems": [
+        {
+          "idx": 0,
+          "gt": "70000",
+          "pred": "70000",
+          "correct": true,
+          "prompt_tokens": 116,
+          "gen_tokens": 490,
+          "ttft_ms": 9651.2,
+          "elapsed_ms": 135810.63,
+          "overall_tps": 3.61,
+          "steady_tps": 3.88,
+          "question": "Josh decides to try flipping a house.  He buys a house for $80,000 and then puts in $50,000 in repairs.  This increased the value of the house by 150%.  How much profit did he make?",
+          "output": "Let's solve this step by step.\n\n### Step 1: Determine the original cost of the house\nJosh buys the house for **$80,000**.\n\n### Step 2: Add the cost of repairs\nHe spends **$50,000** on repairs.\n\nSo, his **total investment** is:\n$$\n80,000 + 50,000 = 130,000\n$$\n\n### Step 3: Determine the increased value of the house\nThe repairs **increased the value of the house by 150%**.\n\nImportant: We need to clarify \u2014 **150% increase** means the value becomes **100% + 150% = 250%** of the original value.\n\nBut what is the \"original value\" here? The problem says:  \n> \"This increased the value of the house by 150%.\"\n\nThis likely refers to the **original purchase price** of the house ($80,000), not the total investment. That is, the house was worth $80,000 before repairs, and the repairs caused its value to increase by 150% of that original value.\n\nSo, the **increase in value** is:\n$$\n150\\% \\text{ of } 80,000 = 1.5 \\times 80,000 = 120,000\n$$\n\nTherefore, the **new value of the house** is:\n$$\n80,000 + 120,000 = 200,000\n$$\n\nAlternatively, you can think of it as:\n$$\n250\\% \\text{ of } 80,000 = 2.5 \\times 80,000 = 200,000\n$$\n\nSo, the house is now worth **$200,000**.\n\n### Step 4: Calculate profit\nProfit = Selling price - Total cost  \n$$\n200,000 - 130,000 = 70,000\n$$\n\n### \u2705 Final Answer:\n#### 70000"
+        }
+      ]
+    }
+  }
+}

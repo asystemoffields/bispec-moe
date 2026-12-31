@@ -1,0 +1,12 @@
+{
+  "prompt_id": "coding",
+  "exit_code": 0,
+  "encoded_tokens": 60,
+  "encoded_tps": 6.619,
+  "decoded_tokens": 128,
+  "decoded_tps": 3.941,
+  "draft_n_accepted": 0,
+  "n_drafted": 0,
+  "accept_pct": null,
+  "generated_text": " Use only standard library modules.\n\nWe are going to implement a thread-safe, bounded LRU+TTL cache in pure Python 3.12.\n Requirements:\n - O(1) get/put operations\n - Background-free lazy expiration (expiration checked only on access)\n - Hit/miss/eviction statistics\n - Decorator wrapper with customizable key functions\n - Type annotations and edge-case handling\n - Only standard library modules\n\n We'll design:\n   - A `LRUTLCache` class that uses a dictionary for storage and a doubly linked list for LRU order.\n   - Each entry will store: value, timestamp ("
+}
